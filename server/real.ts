@@ -73,7 +73,8 @@ export class RealScores {
     const midnight = DAY - (Date.now() % DAY);
     const usage = saved && Math.floor(saved.at / DAY) === Math.floor(Date.now() / DAY) ? saved.data : { used: 0, limit: config.cricket.dailyCalls };
     const left = Math.max(usage.limit - usage.used, 0);
-    if (left < 2) return midnight;
+    // Nothing left: keep what we have. At midnight the count above starts again from 0, which ends the wait.
+    if (left < 2) return DAY;
     // 60% of what is left goes on the list, the rest on matches people open.
     return Math.min(Math.max(midnight / (left * 0.6), config.cricket.fastestMs), 30 * MINUTE);
   }

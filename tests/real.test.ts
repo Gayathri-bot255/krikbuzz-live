@@ -63,8 +63,9 @@ describe('using the daily allowance', () => {
     const r = real();
     await r.list(); await age(31); await r.list();
     expect(calls).toHaveLength(2);
-    await db.query(`UPDATE external_cache SET data = '{"used":99,"limit":100}' WHERE key = 'usage'`);
-    await age(31); await r.list();
+    await age(31);
+    await db.query(`UPDATE external_cache SET data = '{"used":99,"limit":100}', fetched_at = now() WHERE key = 'usage'`);
+    await r.list();
     expect(calls).toHaveLength(2);
   });
   it('opens a listed match with toss, squads and scorecard, and refuses made-up ids without a call', async () => {

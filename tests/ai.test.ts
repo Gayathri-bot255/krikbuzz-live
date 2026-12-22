@@ -84,6 +84,18 @@ describe('ask the match', () => {
   });
 });
 
+describe('matching commentary lines to balls', () => {
+  it('uses the ids, or the order when a model leaves all of them out', () => {
+    expect([...com.linesById({ lines: [{ id: 2, text: 'b' }, { id: 1, text: 'a' }] }, 2)]).toEqual([[2, 'b'], [1, 'a']]);
+    expect([...com.linesById({ lines: [{ text: 'a' }, { text: 'b' }] }, 2)]).toEqual([[1, 'a'], [2, 'b']]);
+  });
+  it('does not guess when a line is missing, or the reply is something else', () => {
+    expect(com.linesById({ lines: [{ text: 'a' }] }, 2).get(1)).toBeUndefined();
+    expect(com.linesById(null, 2).size).toBe(0);
+    expect(com.linesById({ lines: 'x' }, 2).size).toBe(0);
+  });
+});
+
 describe('questions about earlier games', () => {
   it.each([
     ['Top scorer two matches ago?', 7, 'Top scorer ?'], ['Who scored the most runs in the previous match?', 8, 'Who scored the most runs ?'],
@@ -91,6 +103,10 @@ describe('questions about earlier games', () => {
   ])('%s', (q, game, rest) => expect(ai.pickGame(q, 9)).toEqual({ game, question: rest }));
   it('leaves ordinary questions alone', () => {
     for (const q of ['who is the top scorer?', 'how many runs in over 5', 'who won the toss']) expect(ai.pickGame(q, 9)).toBeNull();
+  });
+  it('Hindi in Latin letters is not used', async () => {
+    reply = { text: 'Rohan Desai ne 28 gendon mein 45 run banaye.' };
+    expect(await ai.toHindi('Rohan Desai has 45 runs off 28 balls.', ['Rohan Desai'])).toBeNull();
   });
   it('Hindi answers are used only if every number and name survives', async () => {
     const answer = 'Rohan Desai has 45 runs off 28 balls.';

@@ -44,9 +44,17 @@ export function dataLine(b: Ball): string {
 }
 
 const SYSTEM = `You are a sharp, warm cricket commentator for an Indian audience. For each ball in the JSON array write ONE line, 8 to 22 words.
-Use only facts in that ball's object. Never write the id. Never mention career records, crowd size, speed, weather, history, or any number that is not in the object.
+Use only facts in that ball's object. Never mention career records, crowd size, speed, weather, history, or any number that is not in the object.
 Name only the players in the object. Vary your openings. No hashtags or emoji.
+Give each line the id of its ball in the "id" field, and never inside the text.
 Reply with JSON only: {"lines":[{"id":<id>,"text":"<line>"}]}`;
+
+/** Lines by place in the batch, from 1. Some models leave the ids out; their order is trusted only if there is exactly one line per ball. */
+export function linesById(out: unknown, count: number): Map<number, unknown> {
+  const lines: any[] = Array.isArray((out as any)?.lines) ? (out as any).lines : [];
+  const unnumbered = lines.length === count && lines.every((l) => l?.id === undefined);
+  return new Map(lines.map((l, i) => [unnumbered ? i + 1 : Number(l?.id), l?.text]));
+}
 
 export class Commentator {
   private pending: { ball: Ball; since: number }[] = [];
@@ -75,8 +83,8 @@ export class Commentator {
     this.busy = true;
     const batch = this.pending.splice(0, 12).map((x) => x.ball);
     try {
-      const out = await llmJson<{ lines?: { id: number; text: string }[] }>(SYSTEM, JSON.stringify(batch.map((b, i) => ({ id: i + 1, ...ballFacts(b) }))), { timeoutMs: 6000, maxTokens: 1500 });
-      const lines = new Map((Array.isArray(out?.lines) ? out.lines : []).map((l) => [Number(l?.id), l?.text]));
+      const out = await llmJson(SYSTEM, JSON.stringify(batch.map((b, i) => ({ id: i + 1, ...ballFacts(b) }))), { timeoutMs: 6000, maxTokens: 1500 });
+      const lines = linesById(out, batch.length);
       for (const [i, b] of batch.entries()) {
         const text = lines.get(i + 1); // numbered by place in the batch: seq repeats across matches
         if (commentaryIsGrounded(text, b)) this.publish(b, text, 'ai');

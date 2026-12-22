@@ -219,11 +219,12 @@ export function pickGame(question: string, current: number): { game: number; que
 /** Puts an answer into Hindi. It is used only if every number and player name came through unchanged. */
 export async function toHindi(answer: string, players: string[]): Promise<string | null> {
   const out = await llmJson<{ text?: string }>(
-    'Translate this cricket answer into simple, natural Hindi in Devanagari. Keep every number in 0-9 digits and every person and team name in Latin letters, exactly as written. Add nothing. Reply with JSON only: {"text":"<Hindi>"}',
+    'Translate this cricket answer into simple, natural Hindi. Write every Hindi word in Devanagari script, for example "ने 45 रन बनाए", never "ne 45 run banaye". Keep every number in 0-9 digits and every person and team name in Latin letters, exactly as written. Add nothing. Reply with JSON only: {"text":"<Hindi>"}',
     JSON.stringify({ answer }), { timeoutMs: 3500, maxTokens: 600 });
   const digits = (t: string) => (t.match(/\d+(?:\.\d+)?/g) ?? []).sort().join();
   const text = out?.text;
-  if (typeof text !== 'string' || digits(text) !== digits(answer) || players.some((n) => answer.includes(n) && !text.includes(n))) return null;
+  // Hindi spelled in Latin letters is refused: it has only names in common with what was asked for.
+  if (typeof text !== 'string' || (text.match(/[\u0900-\u097F]+/g) ?? []).length < 2 || digits(text) !== digits(answer) || players.some((n) => answer.includes(n) && !text.includes(n))) return null;
   return text;
 }
 
