@@ -1,0 +1,114 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[React match centre] --- SW[Service worker<br/>offline shell, wicket alerts]
+  end
+  subgraph App["App instance (1 or more)"]
+    API[REST API] --> Store
+    Sim[Ball simulator] --> Store
+    Sim -->|after commit| Bus
+    Hub[WebSocket hub] -->|replay by seq| Store
+    Bus --> Hub
+    Bus --> Com[Commentary worker]
+  end
+  UI -->|HTTP| API
+  Hub -->|balls, chat, leaderboard| UI
+  Store --> PG[(Postgres)]
+  Bus <-->|pub/sub| Redis[(Redis)]
+  Com --> LLM[Gemini / Groq / OpenRouter]
+  API -->|route question, moderate| LLM
+```
+
+## Data model
+
+```mermaid
+erDiagram
+  teams ||--o{ players : has
+  teams ||--o{ matches : "home, away, toss winner"
+  matches ||--o{ match_squads : names
+  players ||--o{ match_squads : "picked in"
+  matches ||--o{ balls : has
+  matches ||--o{ predictions : has
+  matches ||--o{ chat_messages : has
+  matches ||--o{ innings_summaries : has
+  matches ||--o{ wicket_alerts : has
+  users ||--o{ predictions : makes
+  users ||--o{ chat_messages : writes
+  users ||--o{ wicket_alerts : wants
+```
+
+| Table | Key | Notes |
+|---|---|---|
+| `users` | `id`, unique `email` | scrypt password hash, `role` is `fan` or `admin` |
+| `teams`, `players` | `short`; `(team, squad_no)` | 8 teams of 13 |
+| `matches` | `id` | `status`, `starts_at`, `toss_winner`, `toss_decision`, `last_seq`, simulator state and lease |
+| `match_squads` | `(match_id, team, squad_no)` | All 26 players of a match: `playing`, `captain`, `keeper` |
+| `balls` | `(match_id, seq)` | One row per delivery, with the running score after it |
+| `predictions` | `(match_id, game, innings, over_no, user_id)` | The key is what makes a second prediction impossible |
+| `chat_messages`, `innings_summaries`, `wicket_alerts` | | Per match |
+| `game_results` | `(match_id, game)` | One row per finished game, kept after its balls are deleted |
+| `external_cache` | `key` | Last answers from the real-score service, shared by all instances |
+
+## Several matches
+
+`demo` is always live and loops for ever. Beside it runs a fixture list: a new match starts every 20 minutes and lasts about 21, so at least one other match is live, four are upcoming and the last four results stay listed.
+
+A match goes `upcoming`, then `live`, then `completed`. The toss is held 30 minutes before the start. It decides who bats first, and the playing elevens become visible with it. Until then the API gives the toss time (`tossAt`), and `playing` is `null` for every player. `keepFixtures` in `server/store.ts` does all of this under one row lock, so any number of instances can call it and each step happens once.
+
+Everything a fan sees is kept per match: `seq`, sockets, chat, predictions, leaderboard and alerts.
+
+## Real scores
+
+`server/real.ts` reads CricketData.org. Real matches are kept apart from simulated ones, under `/api/real` and with ids that start `r-`, because the service gives totals and scorecards, not every ball. Without every ball there is no `seq`, so no replay, prediction lock or grounded commentary.
+
+The free plan allows 100 calls a day, so nothing is fetched unless someone is looking, one instance refreshes for all, and the wait between refreshes is worked out from the calls and hours left in the day. If the service fails, fans see the last scores with their age.
+
+## Win probability
+
+`shared/win-model.json` holds the average and spread of runs still to come for every number of overs left and wickets down. It was measured by playing this simulator, so it is shown for simulated matches only. A test checks it: across 600 games, sides given about 30% win about 30% of the time.
+
+## Code map
+
+| Path | Holds |
+|---|---|
+| `shared/cricket.ts` | Scorecard, overs, run rate, buckets, points. Used by server and browser, so they cannot disagree |
+| `server/engine.ts` | The simulator's rules of cricket. A pure function, no clock or database |
+| `server/teams.ts` | The 8 teams, their squads and the order of fixtures |
+| `server/simulator.ts` | One loop per live match, the fixture list, and the admin's extra balls |
+| `server/store.ts` | All SQL, including the bowl and predict transactions |
+| `server/hub.ts` | WebSocket fan-out and replay |
+| `server/real.ts` | Real scores: calls, daily allowance, stored answers |
+| `shared/analytics.ts` | Charts data, projection, win probability, recap |
+| `server/bus.ts` | Local delivery plus Redis pub/sub |
+| `server/ai/` | LLM client, commentary, Q&A, moderation, summaries, and `guard.ts` which checks them |
+| `shared/hindi.ts` | Rule-based Hindi line for a ball |
+| `web/src/pages.tsx`, `router.ts` | One page per feature, addressed by the part of the link after `#` |
+| `web/src/art/` | Team crests, player portraits and the stadium, all drawn for this project |
+| `web/src/useMatch.ts` | The client's connection, reconnect and offline logic |
+
+## How one ball travels
+
+1. `Store.bowl` opens a transaction and locks the match row.
+2. It takes `last_seq + 1`, inserts the ball, saves the new state and, if the over ended, scores its predictions. All of it commits, or none of it does.
+3. Only then is the ball published. The hub turns it into JSON once and writes it to every socket.
+4. Commentary, leaderboard, push alerts and summaries run after that. A slow LLM can delay a line of commentary but never a score.
+
+## Decisions and trade-offs
+
+**`seq` never resets.** The demo match loops, but `seq` keeps climbing and each ball carries a `game` number. A fan who was away while one game ended and the next began still replays correctly.
+
+**Old games are deleted.** The match never ends, so storage would grow for ever and `since=0` would return an ever larger reply. The last 6 finished games (over an hour of play) are kept. The WebSocket's `hello` message reports `oldestSeq`. Change it with `DEMO_RETAIN_GAMES`. Finished fixtures are kept for three days.
+
+**Predictions lock by row lock, not by clock.** Bowling and predicting both lock the match row. A prediction is either stored before the over's first ball or refused after it. "One per fan per over" is the table's primary key, so ten requests at once still store one.
+
+**Any over not yet started can be predicted through the API.** The website offers only the next one.
+
+**One bowler, many instances.** Every instance runs the simulator loop, but only the holder of a short lease on the match row may bowl. If it dies, the lease ends just after its next ball was due and another instance continues from the stored state.
+
+**Earlier games are read, not replayed.** `GET /api/matches/:id/games/:game` returns a finished game's stored balls, and the same scorecard and analytics code draws them. It works for the games kept by `DEMO_RETAIN_GAMES`; older ones keep only their result.
+
+**Reactions are not stored.** They go through the bus to every fan and are gone, so a burst of them never touches Postgres.
+
+**Roles come from the database on every request.** Sign-up ignores any `role` it is sent. The admin exists only through the server's environment.

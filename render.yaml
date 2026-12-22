@@ -1,0 +1,22 @@
+# Render blueprint. The paid plans are deliberate: a free service sleeps when idle, which stops the live matches,
+# and a free database is deleted after 30 days, before the 31 January the link has to stay up until.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: starter
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - { key: DATABASE_URL, fromDatabase: { name: krikbuzz-db, property: connectionString } }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: ADMIN_EMAIL, sync: false }
+      - { key: ADMIN_PASSWORD, sync: false }
+      - { key: TEST_FAN_EMAIL, sync: false }
+      - { key: TEST_FAN_PASSWORD, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: CRICKET_API_KEY, sync: false }
+databases:
+  - name: krikbuzz-db
+    plan: basic-256mb
+    region: singapore

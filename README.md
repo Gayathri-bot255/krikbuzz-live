@@ -1,0 +1,146 @@
+# Krikbuzz Live
+
+A live cricket match centre with AI. A simulated T20 with id `demo` never stops: a ball every 2.5 seconds, sent to every connected fan over WebSocket. Beside it a fixture list keeps other matches live, upcoming and finished, each with its toss, captains and 26-player squads. Every match has AI commentary, over predictions, a leaderboard, moderated fan chat and "Ask the match".
+
+![Desktop](docs/desktop.png)
+
+**Live link:** _add yours here_
+
+## Test logins
+
+| Role | Email | Password |
+|---|---|---|
+| Fan | `fan@krikbuzz.example` | `fan-17fc40339d45b80e38` |
+| Admin | `admin@krikbuzz.example` | `admin-218b6c6dc519c601c3` |
+
+The admin sees a "Bowl now" row under the scoreboard of a live match. These accounts are for reviewers only, so use passwords that you use nowhere else.
+
+## Feature status
+
+| | Feature | Status |
+|---|---|---|
+| M1 | Sign up, log in, fan and admin roles checked on the server | Done, tested |
+| M2 | Every ball stored with a `seq`; score, overs and run rate | Done, tested |
+| M3 | WebSocket fan-out within 1 second, replay after a reconnect | Done, tested with 50 clients |
+| M4 | Over predictions, locking, scoring, live leaderboard | Done, tested |
+| M5 | Fan chat, rate limit, AI moderation | Done, tested with a stand-in LLM |
+| M6 | AI commentary for every ball, Ask the match | Done, tested with a stand-in LLM. By default the AI writes only while someone is watching; other balls get a rule-based line |
+| M7 | Phone layout, loading, empty and error states, keyboard and screen reader | Done |
+| G1 | Two instances with Redis pub/sub | Done, failover tested |
+| G2 | AI innings summary with 3 highlights | Done, tested with a stand-in LLM |
+| Bonus | Offline scorecard (PWA) | Done, tested |
+| Bonus | Wicket notifications, voice "Ask the match" | Built, still to be tested on real devices |
+| Extra | Several matches, toss, captains, full squads | Done, tested |
+| Extra | Analytics, player comparison, win probability, recap, results history and table | Done, tested |
+| Extra | Earlier matches: full scorecard, analytics and Ask for each one kept | Done, tested |
+| Extra | Reactions, ball replay, batter v bowler matchups, dark and light themes | Done, tested |
+| Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key, tested with a stand-in LLM |
+| Extra | Listen to commentary | Built, still to be tested on real devices |
+| Extra | Real live scores from CricketData.org | Built and tested against a stand-in service, still to be tested with a real key |
+
+## Run it
+
+You need Node 20.10 or newer. Nothing else: without a `DATABASE_URL` it uses an embedded Postgres stored in `./data`.
+
+```bash
+npm install
+cp .env.example .env     # Windows: copy .env.example .env
+npm run dev              # http://localhost:5173
+```
+
+In `.env`, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to get an admin account, and one AI key (`GEMINI_API_KEY`, `GROQ_API_KEY` or `OPENROUTER_API_KEY`). With no key the app still works, but commentary, Q&A and moderation come from the rule-based fallback, not an LLM.
+
+To run it as in production: `npm run build`, then `npm start`, then open http://localhost:8080. Installing as an app, offline mode and wicket alerts only work in this build.
+
+## Stack
+
+| Part | Choice |
+|---|---|
+| Client | React 19 + Vite, mobile first, installable PWA |
+| API | Node + Express 5, TypeScript |
+| Realtime | `ws` |
+| Storage | Postgres |
+| Scale-out | Redis pub/sub (optional) |
+| AI | Gemini, Groq or OpenRouter through one client, tried in order |
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the diagram, data model and trade-offs. [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) covers reconnects, keeping the AI honest, and 100,000 fans.
+
+## Real live scores
+
+1. Sign up at https://cricketdata.org and copy your API key.
+2. Put it in `.env` as `CRICKET_API_KEY=...`. On a host, set it as an environment variable. Never commit it.
+3. Restart. A "Real cricket" group appears first in the match list.
+
+A real match shows the score, status, toss, scorecard and both squads, as far as the service has them. It has no predictions, chat or commentary, because those need every ball and the service does not promise a ball-by-ball feed. The `demo` match stays simulated, as the brief requires.
+
+The key never leaves the server. Answers are stored and shared, so more fans do not mean more calls. On the free plan the list is refreshed every few minutes, up to 30 minutes apart, and slower as the day's calls run out; a paid plan refreshes up to once a minute.
+
+## API
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET /api/health` | anyone | `{ "status": "ok" }` |
+| `POST /api/auth/signup` | anyone | `{email,password,name}` gives `{token,user}`. Always creates a fan |
+| `POST /api/auth/login` | anyone | `{email,password}` gives `{token,user}` |
+| `GET /api/matches` | anyone | `{ "matches": [...] }`: live, upcoming and completed, each with `status`, `startsAt`, `toss`, `teams` (with captains), `scores`, `lastSeq` and `nextOver` |
+| `GET /api/matches/:id` | anyone | `{ match, squads, summaries, fans }`. `squads` holds all 26 players |
+| `GET /api/matches/:id/balls?since=<seq>` | anyone | `{ "balls": [...] }`, every ball after `seq` |
+| `WS /ws?matchId=<id>&since=<seq>` | anyone | Missed balls first, then live. Each is `{"type":"ball","seq":n,...}` |
+| `GET /api/matches/:id/games/:game` | anyone | One earlier game of a match: `{ balls, summaries, result }`. 404 once its balls are deleted |
+| `GET /api/results?team=&before=` | anyone | `{ results, standings }`: finished simulated games, 20 at a time |
+| `GET /api/real`, `GET /api/real/:id` | anyone | Real matches, and one match with toss, squads and scorecard |
+| `POST /api/matches/:id/predictions` | logged in | `{innings,over,bucket}`; bucket is `0-5`, `6-10` or `11+`. 409 if locked or already made |
+| `GET /api/matches/:id/leaderboard` | anyone | `{ "leaderboard": [...] }` |
+| `POST /api/matches/:id/chat` | logged in | `{text}`. 422 if abusive, 429 after 5 messages in 10 seconds |
+| `POST /api/matches/:id/ask` | anyone | `{question, game?, language?}` gives `{answer, answerable, ...}`. `game` asks about an earlier game; `language` is `en` or `hi` |
+| `POST /api/matches/:id/reactions` | anyone | `{kind}`, sent to everyone watching and not stored. 429 after 20 in 10 seconds |
+| `POST /api/matches/:id/simulate` | admin | `{event?, balls?}`. Bowls extra balls now. 401 without a token, 403 for a fan, 409 if the match is not live |
+
+Also used by the website: `GET /api/auth/me`, `GET /api/matches/:id/chat`, `GET /api/matches/:id/predictions/me`, `GET /api/push/key`, `POST` and `DELETE /api/matches/:id/push`.
+
+Overs are numbered from 1 everywhere: the over shown as 12.1 to 12.6 is over 13. Errors look like `{ "error": "...", "code": "..." }`.
+
+## Browser-only demo
+
+`npm run build:demo` writes a static page to `dist-demo` where the match runs inside the browser. It is for showing the design. It has no API or WebSocket, so it cannot be submitted as the live link.
+
+## Tests
+
+```bash
+npm test                                        # unit, AI guardrail and contract tests
+npm run test:live -- https://your-app.example   # 50 clients against a running site
+```
+
+`npm test` needs no database or AI key. Set `TEST_DATABASE_URL` to run the contract tests on a real, empty Postgres.
+
+## Deploy
+
+One service serves the API, the WebSocket and the website, so there is one live link. Use a host that keeps the process running all the time: on a free plan that sleeps when idle, the "always live" match stops.
+
+- **Render:** push to GitHub, choose New > Blueprint and pick the repo. `render.yaml` sets up the service and database and asks for your admin login and AI key. It uses paid plans on purpose: a free service sleeps when idle, and a free database is deleted before 31 January.
+- **Anywhere with Docker:** build the `Dockerfile` and set the variables in `.env.example`.
+- **Two instances with Redis (G1):** `docker compose up --build`, then open http://localhost:8080.
+
+After deploying, run `npm run test:live` against the live link before you submit it.
+
+## AI usage and cost
+
+At a ball every 2.5 seconds the demo match alone bowls about 34,500 balls a day, more than free AI plans allow. Two settings control this:
+
+- `COMMENTARY_INTERVAL_MS`: one AI call covers every ball in this window, across all matches. At 5000 that is about 720 calls an hour while someone is watching.
+- `COMMENTARY_MODE`: `watched` calls the AI only while a fan is connected. `always` calls it for every ball, day and night.
+
+When a quota runs out, balls get a rule-based line and no "AI" tag until the provider recovers.
+
+## AI usage log
+
+How AI was used to build this project. Keep adding a line for each session.
+
+| Date | Tool | What it was used for |
+|---|---|---|
+| 22 Dec 2026 | Claude (Anthropic) | Wrote the first full version from the problem statement: server, simulator, website, tests and docs |
+| 22 Dec 2026 | Claude (Anthropic) | Added several matches, toss, captains, squads and these submission sections |
+| 22 Dec 2026 | Claude (Anthropic) | Added real scores, analytics, player comparison, win probability, recap, listening and history |
+| 23 Dec 2026 | Claude (Anthropic) | Rebuilt the website to match our dark and lime design, with a page per feature, drawn crests and portraits, reactions, replay, earlier matches and Hindi |
+
+AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

@@ -1,0 +1,36 @@
+# G1: two app instances behind nginx, joined by Redis pub/sub. Run: docker compose up --build
+x-app: &app
+  build: .
+  restart: unless-stopped
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+  environment:
+    DATABASE_URL: postgres://krikbuzz:krikbuzz@db:5432/krikbuzz
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    TEST_FAN_EMAIL: ${TEST_FAN_EMAIL:-}
+    TEST_FAN_PASSWORD: ${TEST_FAN_PASSWORD:-}
+    CRICKET_API_KEY: ${CRICKET_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+services:
+  app1: *app
+  app2: *app
+  proxy:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on: [app1, app2]
+  redis:
+    image: redis:7-alpine
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: krikbuzz, POSTGRES_PASSWORD: krikbuzz, POSTGRES_DB: krikbuzz }
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U krikbuzz"], interval: 3s, retries: 10 }
+volumes:
+  pg:
