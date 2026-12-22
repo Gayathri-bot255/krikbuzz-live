@@ -5,5 +5,5 @@
     "strict": true, "noUnusedLocals": true, "skipLibCheck": true, "noEmit": true,
     "allowImportingTsExtensions": true, "resolveJsonModule": true, "types": ["node", "vite/client"]
   },
-  "include": ["shared", "server", "web", "demo", "vite.demo.config.ts", "tests", "scripts", "vite.config.ts"]
+  "include": ["shared", "api", "server", "web", "demo", "vite.demo.config.ts", "tests", "scripts", "vite.config.ts"]
 }

@@ -5,12 +5,13 @@ import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { ask, pickGame, toHindi } from './ai/ask.ts';
-import { Commentator } from './ai/commentary.ts';
+import { Commentator, dataLine } from './ai/commentary.ts';
 import { llmProviders } from './ai/llm.ts';
 import { moderate } from './ai/moderation.ts';
-import { summarise } from './ai/summary.ts';
+import { summarise, summaryFromData } from './ai/summary.ts';
 import { Auth } from './auth.ts';
-import { createBus } from './bus.ts';
+import { createBus, createPgBus } from './bus.ts';
+import { config } from './config.ts';
 import type { Db } from './db.ts';
 import { FORCEABLE } from './engine.ts';
 import { HttpError } from './errors.ts';
@@ -18,6 +19,7 @@ import { Hub } from './hub.ts';
 import { Push } from './push.ts';
 import { RealScores } from './real.ts';
 import { RateLimiter } from './ratelimit.ts';
+import { keepAlive } from './serverless.ts';
 import { Simulator } from './simulator.ts';
 import { Store } from './store.ts';
 import { OVERS_PER_INNINGS, bucketFor } from '../shared/cricket.ts';
@@ -42,28 +44,37 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 
 export interface Running { server: Server; store: Store; simulator: Simulator; hub: Hub; close(): Promise<void> }
 
-export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Promise<Running> {
+export async function createApp(db: Db, opts: { simulate?: boolean; serverless?: boolean } = {}): Promise<Running> {
   const store = new Store(db);
   const auth = new Auth(db);
   const push = new Push(db);
   const real = new RealScores(db);
-  await store.seed();
-  await auth.ensureAccounts();
+  const serverless = opts.serverless ?? config.serverless;
+  if (!db.prepared) {
+    await store.seed();
+    await auth.ensureAccounts();
+    if (config.release) await db.query(`INSERT INTO settings VALUES ('release', to_jsonb($1::text)) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [config.release]);
+  }
   await push.init();
 
-  const bus = createBus();
-  const hub = new Hub(store, bus);
+  const bus = serverless && config.databaseDirectUrl ? createPgBus(config.databaseDirectUrl) : createBus();
+  const hub = new Hub(store, bus, !serverless ? undefined : {
+    before: async () => { await Promise.all([advance(), bus.listen?.().catch((e) => console.error('[bus]', e.message))]); },
+    active: (yes) => { if (yes) void simulator.start(announce); else simulator.stop(); },
+  });
   const commentator = new Commentator(store, bus, (id) => hub.fans(id));
-  const limiter = new RateLimiter(bus.redis);
+  const limiter = new RateLimiter(bus.redis, serverless ? db : null);
 
   /** At most one leaderboard broadcast a second per match, however many fans predict at once. */
   const boardTimers = new Map<string, NodeJS.Timeout>();
   const publishLeaderboard = (matchId: string) => {
     if (boardTimers.has(matchId)) return;
-    boardTimers.set(matchId, setTimeout(() => {
-      boardTimers.delete(matchId);
-      store.leaderboard(matchId).then((rows) => bus.publish(matchId, { type: 'leaderboard', rows })).catch((e) => console.error('[leaderboard]', e.message));
-    }, 1000));
+    keepAlive(new Promise<void>((done) => {
+      boardTimers.set(matchId, setTimeout(() => {
+        boardTimers.delete(matchId);
+        store.leaderboard(matchId).then((rows) => bus.publish(matchId, { type: 'leaderboard', rows })).catch((e) => console.error('[leaderboard]', e.message)).finally(done);
+      }, 1000));
+    }));
   };
 
   /** The match list is asked for by every open page, so it is read once and reused until a ball or a match changes it. */
@@ -79,6 +90,35 @@ export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Prom
   };
   /** Tells everyone in a match that its toss, status or result changed. */
   const publishMatch = async (matchId: string) => bus.publish(matchId, { type: 'match', match: await store.match(matchId) });
+
+  const announce = (ids: string[]) => ids.forEach((id) => void publishMatch(id).catch((e) => console.error('[fixtures]', e.message)));
+
+  /** Serverless only: plays whatever was due since the last instance went to sleep. Shared by requests that arrive together. */
+  let advancing: { at: number; done: Promise<void> } | null = null;
+  let fixturesAt = 0;
+  const advance = () => {
+    if (!serverless || opts.simulate === false) return Promise.resolve();
+    if (advancing && Date.now() - advancing.at < 900) return advancing.done;
+    const run = async () => {
+      if (Date.now() - fixturesAt > 3000) { announce(await store.keepFixtures()); fixturesAt = Date.now(); }
+      await Promise.all((await store.liveMatches()).map(async ({ id, loops }) => {
+        const out = await store.catchUp(id, loops ? config.ballIntervalMs : config.fixtureBallMs, dataLine);
+        if (!out) return;
+        for (const i of out.innings) {
+          const balls = await store.ballsOfGame(id, i.game);
+          if (balls.length) await store.saveSummary(id, { ...i, ...summaryFromData(balls, i.innings) });
+        }
+        for (const g of out.games) await store.saveResult(await store.ballsOfGame(id, g.game), await store.match(id), g.toss);
+        if (out.games.length && loops) await store.prune(out.last.game);
+        // The hub sees the jump in seq and sends everyone the balls in between.
+        bus.publish(id, out.last);
+        if (out.games.length) announce([id]);
+      }));
+    };
+    const mine = { at: Date.now(), done: run().catch((e) => console.error('[catch-up]', (e as Error).message)) };
+    advancing = mine;
+    return mine.done;
+  };
 
   /** For the demo match, its last game; for a fixture, the last match anywhere. */
   const previousGame = async (m: MatchInfo) => (await store.results({ limit: 10, before: m.id === 'demo' ? undefined : m.startsAt ?? undefined }))
@@ -106,7 +146,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Prom
       }
       if (ball.gameEnd && ball.matchId === 'demo') { await store.prune(ball.game + 1); await real.prune(); }
     };
-    background().catch((e) => console.error('[after ball]', (e as Error).message));
+    keepAlive(background().catch((e) => console.error('[after ball]', (e as Error).message)));
   });
 
   const app = express();
@@ -144,6 +184,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Prom
   api.get('/auth/me', auth.required, (req, res) => void res.json({ user: req.user }));
 
   // --- Match data
+  api.use(['/matches', '/results'], async (_req, _res, next) => { await advance(); next(); });
   api.get('/matches', async (_req, res) => void res.json({ matches: await matchList() }));
   api.get('/results', async (req, res) => {
     const before = String(req.query.before ?? '');
@@ -239,6 +280,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Prom
   api.post('/matches/:id/simulate', auth.required, auth.adminOnly, async (req, res) => {
     const { event, balls } = parse(Simulate, req.body);
     res.json({ balls: await simulator.bowlNow(String(req.params.id), balls, event) });
+    keepAlive(commentator.flush());
   });
 
   // --- Wicket alerts
@@ -275,7 +317,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean } = {}): Prom
 
   const server = createServer(app);
   hub.attach(server);
-  if (opts.simulate !== false) await simulator.start((ids) => ids.forEach((id) => void publishMatch(id).catch((e) => console.error('[fixtures]', e.message))));
+  if (opts.simulate !== false && !serverless) await simulator.start(announce);
   console.log(`[ai] ${llmProviders.length ? llmProviders.join(', ') : 'no LLM key set: commentary, Q&A and moderation use the rule-based fallback'}`);
 
   return {

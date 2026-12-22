@@ -1,0 +1,21 @@
+/**
+ * Copies the app's settings from .env to the linked Vercel project (production): npm run vercel:env
+ * Values are passed through stdin and never printed. JWT_SECRET is made fresh, so it is not shared with this computer.
+ * Add --dry-run to see only the names.
+ */
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { parse } from 'dotenv';
+
+const NAMES = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'TEST_FAN_EMAIL', 'TEST_FAN_PASSWORD', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'CRICKET_API_KEY'];
+const env = parse(readFileSync('.env'));
+const values = { JWT_SECRET: randomBytes(32).toString('hex'), ...Object.fromEntries(NAMES.filter((n) => env[n]).map((n) => [n, env[n]])) };
+let failed = false;
+for (const [name, value] of Object.entries(values)) {
+  if (process.argv.includes('--dry-run')) { console.log(`would set ${name}`); continue; }
+  const r = spawnSync(`npx -y vercel@latest env add ${name} --environment production --sensitive --force --yes`, { shell: true, input: value, encoding: 'utf8' });
+  console.log(`${r.status === 0 ? 'set   ' : 'FAILED'} ${name}`);
+  if (r.status !== 0) { failed = true; console.error(r.stderr.replaceAll(value, '***').slice(-400)); }
+}
+process.exit(failed ? 1 : 0);

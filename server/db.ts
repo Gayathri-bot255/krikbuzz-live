@@ -1,3 +1,4 @@
+import { attachDatabasePool } from '@vercel/functions';
 import pg from 'pg';
 import { config } from './config.ts';
 
@@ -7,6 +8,8 @@ export interface Sql {
 export interface Db extends Sql {
   tx<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+  /** True when this release has already set up its tables, teams and accounts. */
+  prepared?: boolean;
 }
 
 const SCHEMA = `
@@ -154,24 +157,34 @@ ALTER TABLE game_results ADD COLUMN IF NOT EXISTS boundaries smallint NOT NULL D
 CREATE INDEX IF NOT EXISTS results_recent ON game_results (ended_at DESC);
 CREATE TABLE IF NOT EXISTS external_cache (key text PRIMARY KEY, data jsonb, fetched_at timestamptz, claimed_until timestamptz);
 CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS rate_limits (key text PRIMARY KEY, hits bigint[] NOT NULL, denied boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now());
 `;
 
 /** Real Postgres in production. */
 async function openPostgres(url: string): Promise<Db> {
   const pool = new pg.Pool({
     connectionString: url,
-    max: 10,
+    max: config.serverless ? 5 : 10,
+    ...(config.serverless ? { idleTimeoutMillis: 5000 } : {}),
     ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined,
   });
   pool.on('error', (e) => console.error('[db] idle client error:', e.message));
+  if (config.serverless) attachDatabasePool(pool);
+  const prepared = !!config.release && await pool.query(`SELECT 1 FROM settings WHERE key = 'release' AND value = to_jsonb($1::text)`, [config.release])
+    .then((r) => r.rows.length > 0, (e) => { if (e.code === '42P01') return false; throw e; }); // 42P01: a new database has no tables yet
   // Two instances may boot together: take a lock so only one creates the schema at a time.
-  const c = await pool.connect();
-  try {
-    await c.query('SELECT pg_advisory_lock(727001)');
-    await c.query(SCHEMA);
-    await c.query('SELECT pg_advisory_unlock(727001)');
-  } finally { c.release(); }
+  // Session locks do not work through a pooler, so this uses its own direct connection.
+  if (!prepared) {
+    const c = new pg.Client({ connectionString: url === config.databaseUrl ? config.databaseDirectUrl! : url, ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined });
+    await c.connect();
+    try {
+      await c.query('SELECT pg_advisory_lock(727001)');
+      await c.query(SCHEMA);
+      await c.query('SELECT pg_advisory_unlock(727001)');
+    } finally { await c.end(); }
+  }
   return {
+    prepared,
     query: async (text, params) => (await pool.query(text, params as any[])).rows,
     async tx(fn) {
       const client = await pool.connect();

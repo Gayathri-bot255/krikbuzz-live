@@ -19,6 +19,12 @@ export const config = {
   databaseUrl: env.DATABASE_URL || null,
   databaseSsl: env.DATABASE_SSL === 'true',
   dataDir: env.DATA_DIR ?? './data',
+  /** A connection that bypasses the pooler. LISTEN and session locks need it. */
+  databaseDirectUrl: env.DATABASE_URL_UNPOOLED || env.DATABASE_URL || null,
+  /** On Vercel: the match runs while someone is watching, and missed balls are bowled when the next person arrives. */
+  serverless: !!env.VERCEL || env.SERVERLESS === 'true',
+  /** Tables, teams and accounts are set up once per release instead of on every cold start. */
+  release: env.VERCEL_DEPLOYMENT_ID || null,
   redisUrl: env.REDIS_URL || null,
   // Without a configured secret, dev tokens stop working when the server restarts.
   jwtSecret: env.JWT_SECRET || randomBytes(32).toString('hex'),

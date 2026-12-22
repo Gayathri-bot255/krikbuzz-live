@@ -16,7 +16,8 @@ flowchart LR
   UI -->|HTTP| API
   Hub -->|balls, chat, leaderboard| UI
   Store --> PG[(Postgres)]
-  Bus <-->|pub/sub| Redis[(Redis)]
+  Bus <-->|LISTEN/NOTIFY on Vercel| PG
+  Bus <-->|pub/sub, optional| Redis[(Redis)]
   Com --> LLM[Gemini / Groq / OpenRouter]
   API -->|route question, moderate| LLM
 ```
@@ -81,7 +82,8 @@ The free plan allows 100 calls a day, so nothing is fetched unless someone is lo
 | `server/hub.ts` | WebSocket fan-out and replay |
 | `server/real.ts` | Real scores: calls, daily allowance, stored answers |
 | `shared/analytics.ts` | Charts data, projection, win probability, recap |
-| `server/bus.ts` | Local delivery plus Redis pub/sub |
+| `server/bus.ts` | Local delivery, plus Postgres `LISTEN/NOTIFY` or Redis pub/sub between instances |
+| `api/server.ts`, `server/serverless.ts` | The same server as one Vercel Function |
 | `server/ai/` | LLM client, commentary, Q&A, moderation, summaries, and `guard.ts` which checks them |
 | `shared/hindi.ts` | Rule-based Hindi line for a ball |
 | `web/src/pages.tsx`, `router.ts` | One page per feature, addressed by the part of the link after `#` |
@@ -106,6 +108,8 @@ The free plan allows 100 calls a day, so nothing is fetched unless someone is lo
 **Any over not yet started can be predicted through the API.** The website offers only the next one.
 
 **One bowler, many instances.** Every instance runs the simulator loop, but only the holder of a short lease on the match row may bowl. If it dies, the lease ends just after its next ball was due and another instance continues from the stored state.
+
+**On Vercel, missed balls are bowled on arrival.** A function is stopped when nobody is connected, so no loop can run all day. The lease on the match row also says when the last ball was bowled. The first request after a quiet spell calls `Store.catchUp`, which works out how many balls were due, plays them through the same engine in one transaction, stamps each with its due time, scores any predictions in between, and saves results. Two instances waking together cannot both do it, because the row is locked. The cost: balls nobody saw did not exist until someone looked, AI commentary is not written for them, wicket alerts are not sent while nobody is connected, and after more than about an hour only the last 1,500 balls are played.
 
 **Earlier games are read, not replayed.** `GET /api/matches/:id/games/:game` returns a finished game's stored balls, and the same scorecard and analytics code draws them. It works for the games kept by `DEMO_RETAIN_GAMES`; older ones keep only their result.
 

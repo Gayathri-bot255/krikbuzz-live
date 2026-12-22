@@ -36,6 +36,10 @@ const FIXTURE_GAP = 20 * MINUTE;
 const TOSS_BEFORE = 30 * MINUTE;
 const UPCOMING = 4;
 const RESULTS_SHOWN = 4;
+/** How long after a ball was due another instance waits before taking over. */
+export const LEASE_SLACK = 400;
+/** About an hour of the demo match, or six games. */
+const CATCH_UP = 1500;
 
 export class Store {
   db: Db;
@@ -90,7 +94,8 @@ export class Store {
       const [{ n }] = await sql.query(`SELECT count(*)::int AS n FROM matches WHERE status = 'upcoming'`);
       for (let i = n; i < UPCOMING; i++) {
         // The very first fixture starts at once. After that, on the next free 20-minute mark.
-        const start = book.made === 0 ? now.getTime() : (Math.floor(Math.max(book.lastStart, now.getTime()) / FIXTURE_GAP) + 1) * FIXTURE_GAP;
+        // If the list has run dry because nothing was running, begin with the one that should be live now.
+        const start = book.made === 0 ? now.getTime() : book.lastStart < now.getTime() - FIXTURE_GAP ? Math.floor(now.getTime() / FIXTURE_GAP) * FIXTURE_GAP : (Math.floor(Math.max(book.lastStart, now.getTime()) / FIXTURE_GAP) + 1) * FIXTURE_GAP;
         const id = `m-${++book.made}`;
         await this.createMatch(sql, { id, teams: FIXTURES[(book.made - 1) % FIXTURES.length] as [string, string], status: 'upcoming', startsAt: new Date(start) });
         book.lastStart = start;
@@ -181,25 +186,97 @@ export class Store {
         if (m.loops) await sql.query('UPDATE matches SET toss_winner = $2, toss_decision = $3 WHERE id = $1', [matchId, sides[step.nextToss.winner].short, step.nextToss.decision]);
         else await sql.query(`UPDATE matches SET status = 'completed', ended_at = now() WHERE id = $1`, [matchId]);
       }
-      if (step.overDone) {
-        const { game, innings, over, runs } = step.overDone;
-        const actual = bucketFor(runs);
-        const [low, mid, high] = BUCKETS.map((g) => pointsFor(g, actual));
-        await sql.query(
-          `UPDATE predictions SET over_runs = $5, points = CASE bucket WHEN '0-5' THEN $6::int WHEN '6-10' THEN $7::int ELSE $8::int END
-           WHERE match_id = $1 AND game = $2 AND innings = $3 AND over_no = $4 AND points IS NULL`,
-          [matchId, game, innings, over, runs, low, mid, high],
-        );
-        if (b.inningsEnd) {
-          // Overs that will never be bowled (all out, or target reached) score nothing.
-          await sql.query(
-            `UPDATE predictions SET points = 0, void = true WHERE match_id = $1 AND game = $2 AND innings = $3 AND points IS NULL`,
-            [matchId, game, innings],
-          );
-        }
-      }
+      if (step.overDone) await this.scoreOver(sql, matchId, step.overDone, b.inningsEnd);
       const toss = m.toss_winner ? { winner: TEAMS[m.toss_winner].name, decision: m.toss_decision } : null;
       return { ball: { ...b, matchId, seq, at: at.toISOString() }, overDone: step.overDone, toss };
+    });
+  }
+
+  private async scoreOver(sql: Sql, matchId: string, overDone: NonNullable<Step['overDone']>, inningsEnd: boolean) {
+    const { game, innings, over, runs } = overDone;
+    const actual = bucketFor(runs);
+    const [low, mid, high] = BUCKETS.map((g) => pointsFor(g, actual));
+    await sql.query(
+      `UPDATE predictions SET over_runs = $5, points = CASE bucket WHEN '0-5' THEN $6::int WHEN '6-10' THEN $7::int ELSE $8::int END
+       WHERE match_id = $1 AND game = $2 AND innings = $3 AND over_no = $4 AND points IS NULL`,
+      [matchId, game, innings, over, runs, low, mid, high],
+    );
+    if (inningsEnd) {
+      // Overs that will never be bowled (all out, or target reached) score nothing.
+      await sql.query(
+        `UPDATE predictions SET points = 0, void = true WHERE match_id = $1 AND game = $2 AND innings = $3 AND points IS NULL`,
+        [matchId, game, innings],
+      );
+    }
+  }
+
+  /**
+   * Bowls every ball that was due while no instance was running, each stamped with the time it was due,
+   * so the match reads as if it never stopped. Does nothing while a running instance holds the lease.
+   * After a very long gap only the last CATCH_UP balls are played.
+   */
+  async catchUp(matchId: string, every: number, line: (b: Ball) => string): Promise<{ last: Ball; innings: { game: number; innings: 1 | 2 }[]; games: { game: number; toss: Toss | null }[] } | null> {
+    const sides = await this.sidesOf(matchId);
+    return this.db.tx(async (sql) => {
+      // The lease is always set to one interval plus LEASE_SLACK after a ball, so it also says when that ball was bowled.
+      // A new demo match has neither a ball nor a start time: its first ball is due now.
+      const [m] = await sql.query(
+        `SELECT *, (extract(epoch FROM now() - coalesce(sim_lease_until - $2::int * interval '1 millisecond', starts_at,
+           CASE WHEN loops THEN now() - $2::int * interval '1 millisecond' END)) * 1000)::float8 AS idle_ms, now() AS clock
+         FROM matches WHERE id = $1 AND status = 'live' FOR UPDATE`, [matchId, every + LEASE_SLACK]);
+      if (!m || m.idle_ms === null || m.idle_ms < every + LEASE_SLACK) return null;
+      const due = Math.floor(m.idle_ms / every);
+      const count = Math.min(due, CATCH_UP);
+      const lastAt = new Date(m.clock).getTime() - (m.idle_ms - due * every);
+
+      let state = m.state as SimState;
+      let toss: Toss | null = m.toss_winner ? { winner: TEAMS[m.toss_winner].name, decision: m.toss_decision } : null;
+      let tossRow = [m.toss_winner, m.toss_decision];
+      let gameStart = m.game_start_seq;
+      let over = false;
+      const balls: Ball[] = [];
+      const innings: { game: number; innings: 1 | 2 }[] = [];
+      const games: { game: number; toss: Toss | null }[] = [];
+      const overs: [NonNullable<Step['overDone']>, boolean][] = [];
+      for (let i = 0; i < count && !over; i++) {
+        const seq = m.last_seq + i + 1;
+        const step = nextBall(state, sides);
+        const b = step.ball;
+        if (b.innings === 1 && b.over === 1 && b.ball === 1 && state.overBalls === 0) gameStart = seq;
+        balls.push({ ...b, matchId, seq, at: new Date(lastAt - (count - 1 - i) * every).toISOString() });
+        if (step.overDone) overs.push([step.overDone, b.inningsEnd]);
+        if (b.inningsEnd) innings.push({ game: b.game, innings: b.innings });
+        if (b.gameEnd) games.push({ game: b.game, toss });
+        if (step.nextToss) {
+          if (m.loops) {
+            const side = sides[step.nextToss.winner];
+            toss = { winner: side.name, decision: step.nextToss.decision };
+            tossRow = [side.short, step.nextToss.decision];
+          } else over = true;
+        }
+        state = step.state;
+      }
+      const last = balls[balls.length - 1];
+      await sql.query(
+        `INSERT INTO balls (match_id, seq, game, innings, over_no, ball_no, legal, batting_team, bowling_team, batter, non_striker, bowler,
+           bat_runs, extras, extra_type, wicket_kind, player_out, fielder, free_hit, shot, region, length,
+           score_runs, score_wickets, score_legal_balls, target, innings_end, game_end, result, commentary, commentary_source, bowled_at)
+         SELECT $1, * FROM jsonb_to_recordset($2::jsonb) AS x(seq int, game int, innings smallint, over_no smallint, ball_no smallint, legal boolean, batting_team text, bowling_team text,
+           batter text, non_striker text, bowler text, bat_runs smallint, extras smallint, extra_type text, wicket_kind text, player_out text, fielder text, free_hit boolean, shot text, region text, length text,
+           score_runs smallint, score_wickets smallint, score_legal_balls smallint, target smallint, innings_end boolean, game_end boolean, result text, commentary text, commentary_source text, bowled_at timestamptz)`,
+        [matchId, JSON.stringify(balls.map((b) => ({
+          seq: b.seq, game: b.game, innings: b.innings, over_no: b.over, ball_no: b.ball, legal: b.legal, batting_team: b.battingTeam, bowling_team: b.bowlingTeam, batter: b.batter, non_striker: b.nonStriker, bowler: b.bowler,
+          bat_runs: b.batRuns, extras: b.extras, extra_type: b.extraType, wicket_kind: b.wicket?.kind ?? null, player_out: b.wicket?.player ?? null, fielder: b.wicket?.fielder ?? null, free_hit: b.freeHit, shot: b.shot, region: b.region, length: b.length,
+          score_runs: b.score.runs, score_wickets: b.score.wickets, score_legal_balls: b.score.legalBalls, target: b.score.target, innings_end: b.inningsEnd, game_end: b.gameEnd, result: b.result, commentary: line(b), commentary_source: 'data', bowled_at: b.at,
+        })))]);
+      await sql.query(
+        `UPDATE matches SET state = $2, last_seq = $3, game_start_seq = $4, toss_winner = $5, toss_decision = $6, sim_lease_until = $7,
+           status = CASE WHEN $8 THEN 'completed' ELSE status END, ended_at = CASE WHEN $8 THEN $9::timestamptz ELSE ended_at END WHERE id = $1`,
+        [matchId, JSON.stringify(state), last.seq, gameStart, ...tossRow, new Date(lastAt + every + LEASE_SLACK), over, last.at]);
+      // Most gaps have no predictions in them, so do not send an update for each over that nobody guessed.
+      const open = await sql.query('SELECT DISTINCT game, innings, over_no FROM predictions WHERE match_id = $1 AND points IS NULL', [matchId]);
+      for (const [o, ended] of overs) if (open.some((p: any) => p.game === o.game && p.innings === o.innings && (p.over_no === o.over || ended))) await this.scoreOver(sql, matchId, o, ended);
+      return { last, innings, games };
     });
   }
 
@@ -207,6 +284,7 @@ export class Store {
   async prune(currentGame: number) {
     await this.db.query(`DELETE FROM balls WHERE match_id = 'demo' AND game < $1`, [currentGame - config.retainGames]);
     await this.db.query(`DELETE FROM chat_messages WHERE match_id = 'demo' AND created_at < now() - interval '2 days'`);
+    await this.db.query(`DELETE FROM rate_limits WHERE at < now() - interval '1 day'`);
     // Finished fixtures are kept for three days.
     const old = `SELECT id FROM matches WHERE status = 'completed' AND ended_at < now() - interval '3 days'`;
     for (const table of ['predictions', 'chat_messages', 'innings_summaries', 'wicket_alerts', 'balls']) await this.db.query(`DELETE FROM ${table} WHERE match_id IN (${old})`);

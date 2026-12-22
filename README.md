@@ -4,7 +4,7 @@ A live cricket match centre with AI. A simulated T20 with id `demo` never stops:
 
 ![Desktop](docs/desktop.png)
 
-**Live link:** _add yours here_
+**Live link:** https://krikbuzz-live-snowy.vercel.app
 
 ## Test logins
 
@@ -60,7 +60,8 @@ To run it as in production: `npm run build`, then `npm start`, then open http://
 | API | Node + Express 5, TypeScript |
 | Realtime | `ws` |
 | Storage | Postgres |
-| Scale-out | Redis pub/sub (optional) |
+| Scale-out | Postgres `LISTEN/NOTIFY` on Vercel, or Redis pub/sub |
+| Hosting | Vercel, with Neon Postgres |
 | AI | Gemini, Groq or OpenRouter through one client, tried in order |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the diagram, data model and trade-offs. [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) covers reconnects, keeping the AI honest, and 100,000 fans.
@@ -115,7 +116,17 @@ npm run test:live -- https://your-app.example   # 50 clients against a running s
 
 ## Deploy
 
-One service serves the API, the WebSocket and the website, so there is one live link. Use a host that keeps the process running all the time: on a free plan that sleeps when idle, the "always live" match stops.
+One service serves the API, the WebSocket and the website, so there is one live link.
+
+- **Vercel (the live link):** `vercel.json` sends `/api/*` and `/ws` to one function, `api/server.ts`.
+  1. `npx vercel link`
+  2. `npx vercel integration add neon --billing-plan free_v3 --meta region=sin1 --meta auth=false` creates the database and sets `DATABASE_URL`.
+  3. `npm run vercel:env` copies the logins and AI keys from `.env`.
+  4. `npx vercel deploy --prod`
+
+  A function cannot run while nobody is connected. The match runs live while anyone is watching, and the next visitor's first request bowls every ball that was missed, each with the time it was due (see ARCHITECTURE.md). A socket is closed after 5 minutes; the page reconnects and replays what it missed.
+
+The options below keep one process running all the time instead.
 
 - **Render:** push to GitHub, choose New > Blueprint and pick the repo. `render.yaml` sets up the service and database and asks for your admin login and AI key. It uses paid plans on purpose: a free service sleeps when idle, and a free database is deleted before 31 January.
 - **Anywhere with Docker:** build the `Dockerfile` and set the variables in `.env.example`.

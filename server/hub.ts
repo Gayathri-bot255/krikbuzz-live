@@ -33,8 +33,11 @@ export class Hub {
   private timers: NodeJS.Timeout[] = [];
   private store: Store;
   private bus: Bus;
+  /** Set on serverless hosts: bring the match up to date before a fan joins, and run it only while fans are connected. */
+  private onDemand?: { before(): Promise<void>; active(yes: boolean): void };
 
-  constructor(store: Store, bus: Bus) {
+  constructor(store: Store, bus: Bus, onDemand?: Hub['onDemand']) {
+    this.onDemand = onDemand;
     this.store = store;
     this.bus = bus;
     bus.subscribe((e) => {
@@ -50,10 +53,12 @@ export class Hub {
       socket.on('error', () => {});
       try {
         const url = new URL(req.url ?? '/', 'http://localhost');
-        if (url.pathname !== '/ws') return reject('404 Not Found');
+        // Vercel may show the function's own path here instead of the one the browser asked for.
+        if (url.pathname !== '/ws' && !(this.onDemand && url.pathname === '/api/server')) return reject('404 Not Found');
         const matchId = url.searchParams.get('matchId') ?? '';
         const raw = url.searchParams.get('since');
         if (raw && !/^\d{1,9}$/.test(raw)) return reject('400 Bad Request');
+        await this.onDemand?.before();
         const range = await this.store.seqRange(matchId);
         if (!range) return reject('404 Not Found');
         this.wss.handleUpgrade(req, socket, head, (ws) => {
@@ -91,6 +96,8 @@ export class Hub {
     return n;
   }
 
+  private tellActive() { this.onDemand?.active([...this.rooms.values()].some((r) => r.clients.size > 0)); }
+
   private room(matchId: string): Room {
     let r = this.rooms.get(matchId);
     if (!r) this.rooms.set(matchId, (r = { clients: new Set(), seen: 0, queue: Promise.resolve() }));
@@ -102,9 +109,10 @@ export class Hub {
     const client: Client = { ws, seq: since, replaying: true, alive: true };
     ws.on('pong', () => { client.alive = true; });
     ws.on('error', () => ws.terminate());
-    ws.on('close', () => room.clients.delete(client));
+    ws.on('close', () => { room.clients.delete(client); this.tellActive(); });
     // Join before replaying: a ball bowled during the replay is then picked up by the loop below.
     room.clients.add(client);
+    this.tellActive();
     room.seen = Math.max(room.seen, range.last);
     ws.send(JSON.stringify({ type: 'hello', matchId, lastSeq: range.last, oldestSeq: range.oldest, since }));
     try {

@@ -70,7 +70,7 @@ export class Commentator {
   }
 
   /** Several balls share one LLM call, which keeps an always-live match inside provider rate limits. */
-  private async flush() {
+  async flush() {
     if (this.busy || !this.pending.length) return;
     this.busy = true;
     const batch = this.pending.splice(0, 12).map((x) => x.ball);
