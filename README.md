@@ -23,20 +23,20 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 | M2 | Every ball stored with a `seq`; score, overs and run rate | Done, tested |
 | M3 | WebSocket fan-out within 1 second, replay after a reconnect | Done, tested with 50 clients |
 | M4 | Over predictions, locking, scoring, live leaderboard | Done, tested |
-| M5 | Fan chat, rate limit, AI moderation | Done, tested with a stand-in LLM |
-| M6 | AI commentary for every ball, Ask the match | Done, tested with a stand-in LLM. By default the AI writes only while someone is watching; other balls get a rule-based line |
+| M5 | Fan chat, rate limit, AI moderation | Done, tested, and checked on the live site with real AI |
+| M6 | AI commentary for every ball, Ask the match | Done, tested, and checked on the live site with real AI. By default the AI writes only while someone is watching; other balls get a rule-based line |
 | M7 | Phone layout, loading, empty and error states, keyboard and screen reader | Done |
-| G1 | Two instances with Redis pub/sub | Done, failover tested |
-| G2 | AI innings summary with 3 highlights | Done, tested with a stand-in LLM |
+| G1 | Two instances with Redis pub/sub, or Postgres `LISTEN/NOTIFY` on Vercel | Done, failover tested |
+| G2 | AI innings summary with 3 highlights | Done, tested, and checked on the live site with real AI |
 | Bonus | Offline scorecard (PWA) | Done, tested |
 | Bonus | Wicket notifications, voice "Ask the match" | Built, still to be tested on real devices |
 | Extra | Several matches, toss, captains, full squads | Done, tested |
 | Extra | Analytics, player comparison, win probability, recap, results history and table | Done, tested |
 | Extra | Earlier matches: full scorecard, analytics and Ask for each one kept | Done, tested |
 | Extra | Reactions, ball replay, batter v bowler matchups, dark and light themes | Done, tested |
-| Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key, tested with a stand-in LLM |
+| Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key; tested, and checked on the live site with real AI |
 | Extra | Listen to commentary | Built, still to be tested on real devices |
-| Extra | Real live scores from CricketData.org | Built and tested against a stand-in service, still to be tested with a real key |
+| Extra | Real live scores from CricketData.org | Done, tested, and checked with a real key on finished matches. Still to be checked during a match in progress |
 
 ## Run it
 
