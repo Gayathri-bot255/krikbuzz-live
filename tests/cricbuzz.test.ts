@@ -150,6 +150,15 @@ describe('the allowance', () => {
       expect(service.calls).toHaveLength(1);
     }
   });
+  it('tries a replaced key at once, and keeps the count', async () => {
+    service.mode = 'refused';
+    await expect(client().get('/x', 'live')).rejects.toThrow('refused the key');
+    service.mode = 'ok';
+    await expect(client().get('/matches/v1/live', 'live')).rejects.toThrow(NotAllowed);
+    const fixed = client({ key: `${KEY}7` });
+    expect(await fixed.get('/matches/v1/live', 'live')).toBeTruthy();
+    expect((await fixed.usage()).today).toBe(2);
+  });
   it('retries a failure once, then rests, and never shows the key', async () => {
     service.mode = 'down';
     const e: Error = await client().get('/matches/v1/live', 'live').then(() => { throw new Error('should fail'); }, (x) => x);

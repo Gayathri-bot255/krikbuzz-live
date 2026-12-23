@@ -63,7 +63,7 @@ const rows: Row[] = [
     const [{ data }, list] = await Promise.all([ask('https://openrouter.ai/api/v1/key', bearer('OPENROUTER_API_KEY')), ask('https://openrouter.ai/api/v1/models', {})]);
     return `${model(list, env.OPENROUTER_MODEL || 'google/gemini-3.1-flash-lite')}, ${data.limit === null ? 'NO SPENDING LIMIT on the key' : 'spending limit set'}${data.is_free_tier ? ', no credits bought' : ', has bought credits'}`;
   } },
-  { name: 'RAPIDAPI_KEY', need: 'for real matches', ok: (v) => /^\S{30,}$/.test(v), missing: 'add the key from your RapidAPI app' },
+  { name: 'RAPIDAPI_KEY', need: 'for real matches', ok: /^[0-9a-z]{10}msh[0-9a-z]{22}jsn[0-9a-z]{12}$/i, missing: 'add the key from your RapidAPI app' },
   { name: 'CRICKET_API_KEY', need: 'optional', ok: /^[0-9a-f-]{36}$/i, missing: 'copy it from cricketdata.org', test: async () => {
     const r = await fetch(`https://api.cricapi.com/v1/currentMatches?${new URLSearchParams({ apikey: env.CRICKET_API_KEY, offset: '0' })}`, { signal: AbortSignal.timeout(10_000) }).then((x) => x.json() as any);
     if (r.status !== 'success') throw new Error('refused');

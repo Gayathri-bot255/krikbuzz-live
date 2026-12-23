@@ -5,6 +5,7 @@
  * and the one-a-second limit hold however many servers run. The key goes in a header and never
  * into an address, a log line or an error.
  */
+import { createHash } from 'node:crypto';
 import type { Db } from '../db.ts';
 import { config } from '../config.ts';
 
@@ -30,8 +31,10 @@ interface Book {
   limit: number | null;
   remaining: number | null;
   resetAt: number | null;
+  /** A short one-way fingerprint of the key this was written with. */
+  key: string;
 }
-const EMPTY: Book = { days: {}, nextAt: 0, pausedUntil: 0, reason: null, failures: 0, limit: null, remaining: null, resetAt: null };
+const EMPTY: Book = { days: {}, nextAt: 0, pausedUntil: 0, reason: null, failures: 0, limit: null, remaining: null, resetAt: null, key: '' };
 
 export interface Usage {
   configured: boolean;
@@ -56,12 +59,19 @@ export class CricbuzzClient {
 
   get on() { return !!this.set.key; }
 
+  /** A new key starts without the old one's rest and plan figures. Requests already counted stay counted. */
+  private open(value: Partial<Book> | undefined): Book {
+    const b: Book = { ...EMPTY, ...value };
+    const key = createHash('sha256').update(this.set.key ?? '').digest('hex').slice(0, 12);
+    return b.key === key ? b : { ...EMPTY, days: b.days, nextAt: b.nextAt, key };
+  }
+
   /** Change the shared book under a lock. */
   private book<T>(change: (b: Book) => T): Promise<T> {
     return this.db.tx(async (sql) => {
       await sql.query(`INSERT INTO settings VALUES ('cricbuzz', $1) ON CONFLICT DO NOTHING`, [JSON.stringify(EMPTY)]);
       const [{ value }] = await sql.query(`SELECT value FROM settings WHERE key = 'cricbuzz' FOR UPDATE`);
-      const b: Book = { ...EMPTY, ...value };
+      const b = this.open(value);
       const out = change(b);
       await sql.query(`UPDATE settings SET value = $1 WHERE key = 'cricbuzz'`, [JSON.stringify(b)]);
       return out;
@@ -70,7 +80,7 @@ export class CricbuzzClient {
 
   private async read(): Promise<Book> {
     const [r] = await this.db.query(`SELECT value FROM settings WHERE key = 'cricbuzz'`);
-    return { ...EMPTY, ...r?.value };
+    return this.open(r?.value);
   }
 
   private counts(b: Book, now: number) {
