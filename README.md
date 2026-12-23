@@ -157,7 +157,7 @@ After deploying, run `npm run test:live` against the live link before you submit
 
 At a ball every 2.5 seconds the demo match alone bowls about 34,500 balls a day, more than free AI plans allow. Two settings control this:
 
-- `COMMENTARY_INTERVAL_MS`: one AI call covers every ball in this window, across all matches. At 5000 that is about 720 calls an hour while someone is watching.
+- `COMMENTARY_INTERVAL_MS`: one AI call covers every ball in this window, across all matches. At 5000 that is about 720 calls an hour while someone is watching. The live site uses 15000, about 240 an hour, to make the free plans last; the AI's wording then follows a ball by up to 15 seconds or so.
 - `COMMENTARY_MODE`: `watched` calls the AI only while a fan is connected. `always` calls it for every ball, day and night.
 
 When a quota runs out, balls get a rule-based line and no "AI" tag until the provider recovers.

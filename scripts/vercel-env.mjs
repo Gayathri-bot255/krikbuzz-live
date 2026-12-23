@@ -12,7 +12,7 @@ import { parse } from 'dotenv';
 import { isExposed } from './exposed.mjs';
 
 const NAMES = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'TEST_FAN_EMAIL', 'TEST_FAN_PASSWORD', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'CRICKET_API_KEY',
-  'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'CRICKET_API_BASE_URL', 'CRICKET_LOCATION', 'CRICKET_TIMEZONE', 'CRICBUZZ_DAILY_BUDGET', 'CRICBUZZ_MONTHLY_BUDGET', 'CRICBUZZ_FASTEST_POLL_MS', 'CRICBUZZ_REQUEST_GAP_MS', 'VAPID_SUBJECT'];
+  'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'CRICKET_API_BASE_URL', 'CRICKET_LOCATION', 'CRICKET_TIMEZONE', 'CRICBUZZ_DAILY_BUDGET', 'CRICBUZZ_MONTHLY_BUDGET', 'CRICBUZZ_FASTEST_POLL_MS', 'CRICBUZZ_REQUEST_GAP_MS', 'VAPID_SUBJECT', 'COMMENTARY_INTERVAL_MS'];
 const env = parse(readFileSync('.env'));
 const tidy = (n) => { let v = (env[n] ?? '').trim(); while (v.startsWith(`${n}=`)) v = v.slice(n.length + 1).trim(); return v; };
 for (const n of NAMES) env[n] = tidy(n);
