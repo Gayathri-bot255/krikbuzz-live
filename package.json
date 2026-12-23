@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:live": "tsx scripts/live-check.ts",
+    "test:contract": "tsx scripts/contract-check.ts",
     "vercel:env": "node scripts/vercel-env.mjs",
     "icons": "node scripts/make-icons.mjs"
   },

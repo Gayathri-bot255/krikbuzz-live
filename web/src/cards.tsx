@@ -9,7 +9,7 @@ import { Avatar } from './art/avatar.tsx';
 import { Crest } from './art/crests.tsx';
 import { KIT, short, side, useApp } from './ctx.ts';
 import { Donut } from './charts.tsx';
-import { clock, dayClock, tossText } from './format.ts';
+import { clock, dayClock, shortDate, tossText } from './format.ts';
 import { Matchups, Replay } from './modals.tsx';
 import { BallDisc, BatIcon, Card, Empty, Modal, More, describe } from './parts.tsx';
 import { link } from './router.ts';
@@ -49,11 +49,10 @@ function Ticket({ m }: { m: MatchInfo }) {
     </a>
   );
 }
-function RealTicket({ m }: { m: RealMatch }) {
-  const { route } = useApp();
+export function RealTicket({ m }: { m: RealMatch }) {
   return (
-    <a className="ticket" href={`#${m.id}`} aria-current={m.id === route.match ? 'page' : undefined}>
-      <span className={`when ${m.state}`}>{m.state === 'live' ? `Live, ${m.format}` : m.state === 'completed' ? `Result, ${m.format}` : `${m.startsAt ? dayClock(m.startsAt) : 'Soon'}, ${m.format}`}</span>
+    <a className="ticket" href={`#${m.id}`}>
+      <span className={`when ${m.state}`}>{m.state === 'live' ? `Live, ${m.format}` : m.state === 'completed' ? `Result, ${m.format}${m.startsAt ? `, ${shortDate(m.startsAt)}` : ''}` : `${m.startsAt ? dayClock(m.startsAt) : 'Soon'}, ${m.format}`}</span>
       {m.teams.map((t) => <span className="side" key={t.name}><span>{t.name}</span><b>{m.scores.filter((s) => s.team === t.name).map((s) => `${s.runs}/${s.wickets}`).join(' & ')}</b></span>)}
       <small>{m.status}</small>
     </a>

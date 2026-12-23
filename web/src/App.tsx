@@ -5,11 +5,12 @@ import { ApiError, api, saveSession, savedSession, type Session } from './api.ts
 import { AuthDialog } from './AuthDialog.tsx';
 import { Ctx, type AppData, type Lang } from './ctx.ts';
 import { clock } from './format.ts';
+import { HomePage } from './HomePage.tsx';
 import { Preferences } from './modals.tsx';
 import { AnalyticsPage, AskPage, BoardPage, ChatPage, FeedPage, HistoryPage, LivePage, PlayersPage, PredictPage, ScorecardPage } from './pages.tsx';
 import { Ribbon } from './parts.tsx';
 import { RealPage } from './RealPage.tsx';
-import { link, useRoute, type Page } from './router.ts';
+import { link, simulated, useRoute, type Page } from './router.ts';
 import { Footer, Header } from './Shell.tsx';
 import { useMatch } from './useMatch.ts';
 
@@ -17,16 +18,17 @@ const PAGE: Record<Page, () => React.ReactNode> = { live: LivePage, analytics: A
 const EVENTS = [['auto', 'Any ball'], ['four', 'Four'], ['six', 'Six'], ['wicket', 'Wicket'], ['wide', 'Wide'], ['noball', 'No-ball']] as const;
 
 /** Asks again on a timer, but only while the page is being looked at. */
-function usePolled<T>(path: string, every: number, pick: (r: any) => T): T | null {
+function usePolled<T>(path: string, every: number, pick: (r: any) => T): [T | null, boolean] {
   const [data, setData] = useState<T | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const load = () => { if (document.visibilityState === 'visible') api(path).then((r) => setData(pick(r)), () => {}); };
+    const load = () => { if (document.visibilityState === 'visible') api(path).then((r) => { setData(pick(r)); setFailed(false); }, () => setFailed(true)); };
     load();
     const t = setInterval(load, every);
     document.addEventListener('visibilitychange', load);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', load); };
   }, [path, every]);
-  return data;
+  return [data, failed];
 }
 
 function AdminControls({ matchId, say }: { matchId: string; say: (t: string) => void }) {
@@ -38,9 +40,10 @@ function AdminControls({ matchId, say }: { matchId: string; say: (t: string) => 
 export function App() {
   const route = useRoute();
   const isReal = route.match.startsWith('r-');
-  const { state, retry } = useMatch(isReal ? null : route.match);
-  const matches = usePolled<MatchInfo[]>('/matches', 8000, (r) => r.matches);
-  const real = usePolled<RealList>('/real', 60_000, (r) => r);
+  const isSim = simulated(route);
+  const { state, retry } = useMatch(isSim ? route.match : null);
+  const [matches] = usePolled<MatchInfo[]>('/matches', 8000, (r) => r.matches);
+  const [real, realFailed] = usePolled<RealList>('/real', 60_000, (r) => r);
   const [session, setSession] = useState<Session | null>(savedSession);
   const [auth, setAuth] = useState(false);
   const [prefs, setPrefs] = useState(false);
@@ -88,7 +91,7 @@ export function App() {
     window.addEventListener('krikbuzz:logged-out', out);
     return () => window.removeEventListener('krikbuzz:logged-out', out);
   }, [say]);
-  useEffect(() => { document.title = last ? `${last.score.runs}/${last.score.wickets} (${last.score.overs}) ${last.battingTeam} | Krikbuzz Live` : 'Krikbuzz Live'; }, [last]);
+  useEffect(() => { document.title = isSim && last ? `${last.score.runs}/${last.score.wickets} (${last.score.overs}) ${last.battingTeam} | Krikbuzz Live` : 'Krikbuzz Live'; }, [last, isSim]);
   useEffect(() => { window.scrollTo(0, 0); }, [route.match, route.page, route.game]);
   // On a phone the top bar shows the score once the page has scrolled past it.
   const [scrolled, setScrolled] = useState(false);
@@ -102,22 +105,23 @@ export function App() {
   const user = session?.user ?? null;
   const live = state.connection === 'live';
   const { phase, connection } = state;
-  const ready = !isReal && phase === 'ready' && match && (!oldKey || past);
+  const ready = isSim && phase === 'ready' && match && (!oldKey || past);
   const data: AppData | null = ready ? { route, match, balls, cards, last, squads: state.squads, summaries: past ? past.summaries : state.summaries, state, past: !!past, live: live && !past, user, matches, real, lang, setLang, askLogin, say } : null;
   const View = PAGE[route.page];
 
   return (
     <>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to the match</a>
-      <Header route={route} user={user} last={scrolled && !isReal ? last : undefined} bell={!!data && match!.status !== 'completed'} onBell={() => setPrefs(true)} onLogin={askLogin}
-        connection={isReal || live || phase === 'loading' ? null : connection === 'offline' ? 'Offline' : connection === 'reconnecting' ? 'Reconnecting' : null}
+      <Header route={route} user={user} last={scrolled && isSim ? last : undefined} bell={!!data && match!.status !== 'completed'} onBell={() => setPrefs(true)} onLogin={askLogin}
+        connection={!isSim || live || phase === 'loading' ? null : connection === 'offline' ? 'Offline' : connection === 'reconnecting' ? 'Reconnecting' : null}
         onLogout={() => { change(null); say(import.meta.env.VITE_DEMO ? 'You left the match.' : 'Logged out.'); }} />
       <main id="main" tabIndex={-1}>
+        {route.match === 'home' && <HomePage real={real} failed={realFailed} />}
         {isReal && <RealPage id={route.match} />}
-        {!isReal && phase === 'error' && <div className="broken"><h1>The match didn't load</h1><p>The server can't be reached right now. It is being retried in the background.</p><button className="primary" onClick={retry}>Try again</button></div>}
-        {!isReal && phase === 'missing' && <div className="broken"><h1>That match has ended</h1><p>It is no longer listed. Go to the match that is always live, or look through the results.</p><a className="primary" href="#demo">Go to the live match</a><a className="soft" href="#demo-history">See results</a></div>}
+        {isSim && phase === 'error' && <div className="broken"><h1>The match didn't load</h1><p>The server can't be reached right now. It is being retried in the background.</p><button className="primary" onClick={retry}>Try again</button></div>}
+        {isSim && phase === 'missing' && <div className="broken"><h1>That match has ended</h1><p>It is no longer listed. Go to the match that is always live, or look through the results.</p><a className="primary" href="#demo">Go to the live match</a><a className="soft" href="#demo-history">See results</a></div>}
         {oldKey && old?.error && <div className="broken"><h1>That match can't be opened</h1><p>{old.error}</p><a className="primary" href="#demo-history">See results</a></div>}
-        {!isReal && (phase === 'loading' || (phase === 'ready' && oldKey && !past && !old?.error)) && <div aria-busy="true" aria-label="Loading the match"><div className="card wait hero-wait" /><div className="tiles"><div className="card wait" /><div className="card wait" /><div className="card wait" /></div></div>}
+        {isSim && (phase === 'loading' || (phase === 'ready' && oldKey && !past && !old?.error)) && <div aria-busy="true" aria-label="Loading the match"><div className="card wait hero-wait" /><div className="tiles"><div className="card wait" /><div className="card wait" /><div className="card wait" /></div></div>}
         {data && <Ctx.Provider value={data}>
           {connection === 'offline' && <p className="notice" role="status">You are offline. This is the scorecard{state.savedAt ? ` saved at ${clock(state.savedAt)}` : ' as of your last ball'}. Missed balls load when you reconnect.</p>}
           {past && <p className="notice">You are looking at an earlier match. <a href={link(route, { game: null })}>Go to the live one</a></p>}

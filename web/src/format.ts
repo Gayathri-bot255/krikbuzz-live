@@ -10,6 +10,9 @@ export const dayClock = (iso: string) => {
   return d.toDateString() === new Date().toDateString() ? clock(iso) : `${d.toLocaleDateString('en-IN', { weekday: 'short' })} ${clock(iso)}`;
 };
 
+export const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+export const ago = (iso: string, now: number) => { const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000)); return m < 1 ? 'less than a minute ago' : `${m} minute${m === 1 ? '' : 's'} ago`; };
+
 export const tossText = (t: Toss) => `${t.winner} won the toss and chose to ${t.decision}`;
 export const shortName = (m: MatchInfo, team: string) => m.teams.find((t) => t.name === team)?.short ?? team;
 export const isCaptain = (m: MatchInfo, player: string) => m.teams.some((t) => t.captain === player);

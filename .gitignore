@@ -9,3 +9,4 @@ data
 .vercel
 .env.*
 !.env.example
+private-notes

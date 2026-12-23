@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../server/db.ts';
-import { RealScores, readMatch, readToss } from '../server/real.ts';
+import { RealScores, readCard, readInnings, readMatch, refreshEvery, readToss } from '../server/real.ts';
 
 /** A stand-in for the score service, with answers in the shape its docs describe. */
 const KEY = 'secret-key-123';
@@ -48,6 +48,44 @@ describe('reading the feed', () => {
     expect(readMatch(null)).toBeNull();
     expect(readMatch({ id: 'x', teams: ['A', 'B'] })).toMatchObject({ state: 'upcoming', scores: [], startsAt: null });
     expect(readToss({})).toBeNull();
+  });
+});
+
+describe('an innings label that names both teams', () => {
+  it('goes to the team that has not batted yet', () => {
+    const m = readMatch({ id: 'x', teams: ['Gujarat', 'Hyderabad'], matchEnded: true, dateTimeGMT: '2026-12-19T03:30:00', score: [{ r: 289, w: 10, o: 49.5, inning: 'gujarat Inning 1' }, { r: 265, w: 10, o: 47.3, inning: 'Gujarat,Hyderabad Inning 1' }] })!;
+    expect(m.scores.map((s) => [s.team, s.runs])).toEqual([['Gujarat', 289], ['Hyderabad', 265]]);
+    expect(readInnings(['singapore Inning 1', 'Philippines,Singapore Inning 1'], ['Philippines', 'Singapore']).map((i) => i.team)).toEqual(['Singapore', 'Philippines']);
+  });
+  it('is not guessed when it comes first', () => expect(readInnings(['India,India A Inning 1'], ['India', 'India A'])[0].team).toBeNull());
+  it('is named properly on the scorecard', () => {
+    const batting = [{ batsman: { name: 'P' }, r: 1 }];
+    expect(readCard({ scorecard: [{ inning: 'singapore Inning 1', batting }, { inning: 'Philippines,Singapore Inning 1', batting }] }, ['Philippines', 'Singapore']).map((i) => i.title)).toEqual(['Singapore Inning 1', 'Philippines Inning 1']);
+  });
+});
+
+describe('how often real scores are refreshed', () => {
+  const MIN = 60_000, HOUR = 60 * MIN, now = Date.parse('2026-12-23T03:30:00Z'), midnight = 20.5 * HOUR;
+  const match = (state: string, format: string, startsAt: string) => ({ ...readMatch(raw)!, state, format, startsAt }) as any;
+  const minutes = (matches: any[], left = 95, at = now) => refreshEvery(matches, left, midnight, at, MIN) / MIN;
+  it('is every few minutes while a match is on, and slow when none is', () => {
+    expect(minutes([match('live', 'T20', '2026-12-23T03:30:00Z')])).toBeLessThan(5);
+    expect(minutes([match('live', 'ODI', '2026-12-23T03:30:00Z')])).toBeLessThan(10);
+    expect(minutes([match('completed', 'T20', '2026-12-21T03:30:00Z')])).toBe(30);
+  });
+  it('looks again when the next match is due to start', () => {
+    expect(minutes([match('upcoming', 'T20', '2026-12-23T03:42:00Z')])).toBe(12);
+    expect(minutes([match('upcoming', 'T20', '2026-12-23T03:20:00Z')])).toBe(5);
+  });
+  it('lasts a whole one-day match on the free plan, with scorecards open too', () => {
+    const live = [match('live', 'ODI', '2026-12-23T03:30:00Z')];
+    let left = 95;
+    for (let t = 0; t < 9 * HOUR; t += refreshEvery(live, left, midnight - t, now + t, MIN)) left -= 1.4;
+    expect(left).toBeGreaterThan(5);
+  });
+  it('slows down when calls are nearly gone, and never beats the fastest setting', () => {
+    expect(minutes([match('live', 'T20', '2026-12-23T03:30:00Z')], 11)).toBe(30);
+    expect(minutes([match('live', 'T20', '2026-12-23T03:30:00Z')], 100_000)).toBe(1);
   });
 });
 

@@ -21,7 +21,7 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 |---|---|---|
 | M1 | Sign up, log in, fan and admin roles checked on the server | Done, tested |
 | M2 | Every ball stored with a `seq`; score, overs and run rate | Done, tested |
-| M3 | WebSocket fan-out within 1 second, replay after a reconnect | Done, tested with 50 clients |
+| M3 | WebSocket fan-out within 1 second, replay after a reconnect | Done, tested with 50 clients on the live site |
 | M4 | Over predictions, locking, scoring, live leaderboard | Done, tested |
 | M5 | Fan chat, rate limit, AI moderation | Done, tested, and checked on the live site with real AI |
 | M6 | AI commentary for every ball, Ask the match | Done, tested, and checked on the live site with real AI. By default the AI writes only while someone is watching; other balls get a rule-based line |
@@ -36,7 +36,7 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 | Extra | Reactions, ball replay, batter v bowler matchups, dark and light themes | Done, tested |
 | Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key; tested, and checked on the live site with real AI |
 | Extra | Listen to commentary | Built, still to be tested on real devices |
-| Extra | Real live scores from CricketData.org | Done, tested, and checked with a real key on finished matches. Still to be checked during a match in progress |
+| Extra | Real live scores from CricketData.org | Done, tested, and checked with a real key on finished matches. Still to be checked during a match in progress. The site opens on these; the simulated match has its own menu item |
 
 ## Run it
 
@@ -70,11 +70,11 @@ To run it as in production: `npm run build`, then `npm start`, then open http://
 
 1. Sign up at https://cricketdata.org and copy your API key.
 2. Put it in `.env` as `CRICKET_API_KEY=...`. On a host, set it as an environment variable. Never commit it.
-3. Restart. A "Real cricket" group appears first in the match list.
+3. Restart. The front page lists the real matches: live, upcoming, then the latest results. The simulated match is at `#demo`.
 
 A real match shows the score, status, toss, scorecard and both squads, as far as the service has them. It has no predictions, chat or commentary, because those need every ball and the service does not promise a ball-by-ball feed. The `demo` match stays simulated, as the brief requires.
 
-The key never leaves the server. Answers are stored and shared, so more fans do not mean more calls. On the free plan the list is refreshed every few minutes, up to 30 minutes apart, and slower as the day's calls run out; a paid plan refreshes up to once a minute.
+The key never leaves the server. Answers are stored and shared, so more fans do not mean more calls. On the free plan (100 calls a day) most calls are kept for the hours when a match is on: about every 4 minutes for a T20 and 8 for a one-day match, and up to 30 minutes apart when nothing is being played. It slows down if the day's calls run low. A paid plan refreshes up to once a minute.
 
 ## API
 
@@ -110,7 +110,10 @@ Overs are numbered from 1 everywhere: the over shown as 12.1 to 12.6 is over 13.
 ```bash
 npm test                                        # unit, AI guardrail and contract tests
 npm run test:live -- https://your-app.example   # 50 clients against a running site
+npm run test:contract -- https://your-app.example  # every endpoint of the brief against a running site
 ```
+
+`test:contract` reads the reviewer logins from `.env`, signs up one throwaway fan, waits for a prediction to be scored, and sends one harmless chat message.
 
 `npm test` needs no database or AI key. Set `TEST_DATABASE_URL` to run the contract tests on a real, empty Postgres.
 
@@ -156,5 +159,6 @@ How AI was used to build this project. Keep adding a line for each session.
 | 23 Dec 2026 | Claude Code (Anthropic) | Tested every page and the API, then fixed suggested questions that got no answer and the Log in button, with tests |
 | 23 Dec 2026 | Claude Code (Anthropic) | Adapted the server to run on Vercel with Neon Postgres: catch-up for missed balls, Postgres messaging between instances, rate limits in Postgres, tests, docs and the deployment |
 | 23 Dec 2026 | Claude Code (Anthropic) | Checked the live site with real AI and CricketData.org keys, then fixed discarded AI commentary, Hindi in Latin letters and the score allowance near midnight UTC |
+| 23 Dec 2026 | Claude Code (Anthropic) | Made real scores the front page, fixed innings credited to the wrong team, saved calls for when real matches are on, and added a contract check for the live site |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

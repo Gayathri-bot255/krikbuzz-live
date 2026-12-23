@@ -4,10 +4,8 @@ import type { RealDetail } from '../../shared/types.ts';
 import { ApiError, api } from './api.ts';
 import { Avatar } from './art/avatar.tsx';
 import stadium from './art/stadium.webp';
-import { clock, startsIn, tossText, useNow } from './format.ts';
+import { ago, clock, startsIn, tossText, useNow } from './format.ts';
 import { BatIcon, Card, Seg } from './parts.tsx';
-
-const ago = (iso: string, now: number) => { const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000)); return m < 1 ? 'less than a minute ago' : `${m} minute${m === 1 ? '' : 's'} ago`; };
 
 /** A real match from the score service. With no ball-by-ball feed there is nothing honest to predict or comment on. */
 export function RealPage({ id }: { id: string }) {
@@ -23,7 +21,7 @@ export function RealPage({ id }: { id: string }) {
     const t = setInterval(load, 60_000);
     return () => { on = false; clearInterval(t); };
   }, [id]);
-  if (!d) return error ? <div className="broken"><h1>{error.status === 404 ? 'That match is no longer listed' : "The score didn't load"}</h1><p>{error.message}</p><a className="primary" href="#demo">Go to the live simulated match</a></div> : <div className="card wait hero-wait" aria-label="Loading the match" />;
+  if (!d) return error ? <div className="broken"><h1>{error.status === 404 ? 'That match is no longer listed' : "The score didn't load"}</h1><p>{error.message}</p><a className="primary" href="#home">See all real matches</a></div> : <div className="card wait hero-wait" aria-label="Loading the match" />;
   const { match: m, toss, squads, innings } = d;
   const card = innings.find((i) => i.title === pick) ?? innings.at(-1);
   return (
@@ -36,7 +34,7 @@ export function RealPage({ id }: { id: string }) {
         </div>
         <div className="strip"><p>{toss ? tossText(toss) : m.state === 'upcoming' ? 'The toss has not been held' : 'The score service gives no toss for this match'}</p></div>
       </section>
-      <p className="notice">Score from CricketData.org{d.updatedAt && `, updated ${ago(d.updatedAt, now)}`}. Predictions, chat and commentary run on the simulated matches.</p>
+      <p className="notice">Score from CricketData.org{d.updatedAt && `, updated ${ago(d.updatedAt, now)}`}. Predictions, chat and commentary run on the simulated matches. <a href="#home">All real matches</a></p>
       <div className="two"><div className="col">
         <Card icon={BatIcon} title="Scorecard" flush action={innings.length > 1 && card ? <Seg label="Innings" value={card.title} options={innings.map((i) => [i.title, i.title] as const)} onChange={setPick} /> : undefined}>
           {!card ? <p className="hint pad">{m.state === 'upcoming' ? 'The scorecard opens when play starts.' : 'The score service has no scorecard for this match.'}</p> : <div className="scroll"><table className="data"><thead><tr><th scope="col">Batter</th><th scope="col">R</th><th scope="col">B</th><th scope="col">4s</th><th scope="col">6s</th></tr></thead><tbody>{card.batting.map((b) => <tr key={b.name}><th scope="row">{b.name}<small>{b.out}</small></th><td className="r">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td></tr>)}</tbody></table>

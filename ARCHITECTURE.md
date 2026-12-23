@@ -64,7 +64,7 @@ Everything a fan sees is kept per match: `seq`, sockets, chat, predictions, lead
 
 `server/real.ts` reads CricketData.org. Real matches are kept apart from simulated ones, under `/api/real` and with ids that start `r-`, because the service gives totals and scorecards, not every ball. Without every ball there is no `seq`, so no replay, prediction lock or grounded commentary.
 
-The free plan allows 100 calls a day, so nothing is fetched unless someone is looking, one instance refreshes for all, and the wait between refreshes is worked out from the calls and hours left in the day. If the service fails, fans see the last scores with their age.
+The free plan allows 100 calls a day, so nothing is fetched unless someone is looking, one instance refreshes for all, and the wait between refreshes is worked out from the calls left and the time the matches in progress still need (`refreshEvery`). With nothing on, calls are saved for later. If the service fails, fans see the last scores with their age.
 
 ## Win probability
 
@@ -96,6 +96,19 @@ The free plan allows 100 calls a day, so nothing is fetched unless someone is lo
 2. It takes `last_seq + 1`, inserts the ball, saves the new state and, if the over ended, scores its predictions. All of it commits, or none of it does.
 3. Only then is the ball published. The hub turns it into JSON once and writes it to every socket.
 4. Commentary, leaderboard, push alerts and summaries run after that. A slow LLM can delay a line of commentary but never a score.
+
+## Assumptions
+
+Where the brief left room, this is how it was read.
+
+- **`over` counts from 1.** The over shown as 12.1 to 12.6 is over 13.
+- **"The next one" (3 points)** means a bucket beside the right one. `0-5` and `11+` are both beside `6-10`, but not beside each other.
+- **Runs in an over** include extras, as on a scoreboard.
+- **Within 1 second** is measured from when a ball is sent to when each client has it.
+- **The chat limit counts blocked messages too,** so abuse cannot be retried without end.
+- **Commentary for every ball** means every ball gets a line. AI writes it while someone is watching; a line that fails the checks, or a ball nobody was watching, gets one built from the data.
+- **Real matches** are an addition. They are kept out of `/api/matches`, whose contract needs ball-by-ball data.
+- **Redis or Postgres between instances:** Redis pub/sub is used when `REDIS_URL` is set on a long-running host. The Vercel deployment uses Postgres `LISTEN/NOTIFY` for the same job, so it needs one service fewer.
 
 ## Decisions and trade-offs
 
