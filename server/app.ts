@@ -10,7 +10,7 @@ import { llmProviders } from './ai/llm.ts';
 import { moderate } from './ai/moderation.ts';
 import { summarise, summaryFromData } from './ai/summary.ts';
 import { Auth } from './auth.ts';
-import { createBus, createPgBus } from './bus.ts';
+import { createBus, createFallbackBus, createPgBus } from './bus.ts';
 import { config } from './config.ts';
 import type { Db } from './db.ts';
 import { FORCEABLE } from './engine.ts';
@@ -57,7 +57,8 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
   }
   await push.init();
 
-  const bus = serverless && config.databaseDirectUrl ? createPgBus(config.databaseDirectUrl) : createBus();
+  const pgBus = serverless && config.databaseDirectUrl ? createPgBus(config.databaseDirectUrl) : null;
+  const bus = pgBus && config.redisUrl ? createFallbackBus(createBus(), pgBus) : pgBus ?? createBus();
   const hub = new Hub(store, bus, !serverless ? undefined : {
     before: async () => { await Promise.all([advance(), bus.listen?.().catch((e) => console.error('[bus]', e.message))]); },
     active: (yes) => { if (yes) void simulator.start(announce); else simulator.stop(); },

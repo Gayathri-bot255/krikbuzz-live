@@ -26,7 +26,7 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 | M5 | Fan chat, rate limit, AI moderation | Done, tested, and checked on the live site with real AI |
 | M6 | AI commentary for every ball, Ask the match | Done, tested, and checked on the live site with real AI. By default the AI writes only while someone is watching; other balls get a rule-based line |
 | M7 | Phone layout, loading, empty and error states, keyboard and screen reader | Done |
-| G1 | Two instances with Redis pub/sub, or Postgres `LISTEN/NOTIFY` on Vercel | Done, failover tested |
+| G1 | Two instances with Redis pub/sub | Done, used by the live site. Postgres `LISTEN/NOTIFY` takes over if Redis fails; tested with two instances and a frozen Redis |
 | G2 | AI innings summary with 3 highlights | Done, tested, and checked on the live site with real AI |
 | Bonus | Offline scorecard (PWA) | Done, tested |
 | Bonus | Wicket notifications, voice "Ask the match" | Built, still to be tested on real devices |
@@ -60,8 +60,8 @@ To run it as in production: `npm run build`, then `npm start`, then open http://
 | API | Node + Express 5, TypeScript |
 | Realtime | `ws` |
 | Storage | Postgres |
-| Scale-out | Postgres `LISTEN/NOTIFY` on Vercel, or Redis pub/sub |
-| Hosting | Vercel, with Neon Postgres |
+| Scale-out | Redis pub/sub, with Postgres `LISTEN/NOTIFY` behind it on Vercel |
+| Hosting | Vercel, with Neon Postgres and Redis Cloud |
 | AI | Gemini, Groq or OpenRouter through one client, tried in order |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the diagram, data model and trade-offs. [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) covers reconnects, keeping the AI honest, and 100,000 fans.
@@ -124,8 +124,9 @@ One service serves the API, the WebSocket and the website, so there is one live 
 - **Vercel (the live link):** `vercel.json` sends `/api/*` and `/ws` to one function, `api/server.ts`.
   1. `npx vercel link`
   2. `npx vercel integration add neon --billing-plan free_v3 --meta region=sin1 --meta auth=false` creates the database and sets `DATABASE_URL`.
-  3. `npm run vercel:env` copies the logins and AI keys from `.env`.
-  4. `npx vercel deploy --prod`
+  3. `npx vercel integration add redis --billing-plan 26480 --meta Region=sin1` creates the free Redis and sets `REDIS_URL`. Without it, Postgres carries the messages between instances.
+  4. `npm run vercel:env` copies the logins and AI keys from `.env`.
+  5. `npx vercel deploy --prod`
 
   A function cannot run while nobody is connected. The match runs live while anyone is watching, and the next visitor's first request bowls every ball that was missed, each with the time it was due (see ARCHITECTURE.md). A socket is closed after 5 minutes; the page reconnects and replays what it missed.
 
@@ -160,5 +161,6 @@ How AI was used to build this project. Keep adding a line for each session.
 | 23 Dec 2026 | Claude Code (Anthropic) | Adapted the server to run on Vercel with Neon Postgres: catch-up for missed balls, Postgres messaging between instances, rate limits in Postgres, tests, docs and the deployment |
 | 23 Dec 2026 | Claude Code (Anthropic) | Checked the live site with real AI and CricketData.org keys, then fixed discarded AI commentary, Hindi in Latin letters and the score allowance near midnight UTC |
 | 23 Dec 2026 | Claude Code (Anthropic) | Made real scores the front page, fixed innings credited to the wrong team, saved calls for when real matches are on, and added a contract check for the live site |
+| 23 Dec 2026 | Claude Code (Anthropic) | Added Redis pub/sub to the Vercel deployment with Postgres as the fallback, and tested it with two instances while Redis was frozen |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

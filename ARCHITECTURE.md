@@ -16,8 +16,8 @@ flowchart LR
   UI -->|HTTP| API
   Hub -->|balls, chat, leaderboard| UI
   Store --> PG[(Postgres)]
-  Bus <-->|LISTEN/NOTIFY on Vercel| PG
-  Bus <-->|pub/sub, optional| Redis[(Redis)]
+  Bus <-->|LISTEN/NOTIFY, fallback on Vercel| PG
+  Bus <-->|pub/sub| Redis[(Redis)]
   Com --> LLM[Gemini / Groq / OpenRouter]
   API -->|route question, moderate| LLM
 ```
@@ -82,7 +82,7 @@ The free plan allows 100 calls a day, so nothing is fetched unless someone is lo
 | `server/hub.ts` | WebSocket fan-out and replay |
 | `server/real.ts` | Real scores: calls, daily allowance, stored answers |
 | `shared/analytics.ts` | Charts data, projection, win probability, recap |
-| `server/bus.ts` | Local delivery, plus Postgres `LISTEN/NOTIFY` or Redis pub/sub between instances |
+| `server/bus.ts` | Local delivery, plus Redis pub/sub between instances, with Postgres `LISTEN/NOTIFY` as the fallback on Vercel |
 | `api/server.ts`, `server/serverless.ts` | The same server as one Vercel Function |
 | `server/ai/` | LLM client, commentary, Q&A, moderation, summaries, and `guard.ts` which checks them |
 | `shared/hindi.ts` | Rule-based Hindi line for a ball |
@@ -108,9 +108,10 @@ Where the brief left room, this is how it was read.
 - **The chat limit counts blocked messages too,** so abuse cannot be retried without end.
 - **Commentary for every ball** means every ball gets a line. AI writes it while someone is watching; a line that fails the checks, or a ball nobody was watching, gets one built from the data.
 - **Real matches** are an addition. They are kept out of `/api/matches`, whose contract needs ball-by-ball data.
-- **Redis or Postgres between instances:** Redis pub/sub is used when `REDIS_URL` is set on a long-running host. The Vercel deployment uses Postgres `LISTEN/NOTIFY` for the same job, so it needs one service fewer.
 
 ## Decisions and trade-offs
+
+**Redis first, Postgres behind it.** On Vercel every instance listens to both. A message goes through Redis; if Redis fails or takes over 400 ms, it goes through Postgres instead, and Redis is left alone for 10 seconds. With two instances and a frozen Redis, balls crossed in 415 ms at worst, inside the one second allowed, and none were lost. The cost is a second connection per instance. Redis holds no data that matters, so its free plan having no backups is fine.
 
 **`seq` never resets.** The demo match loops, but `seq` keeps climbing and each ball carries a `game` number. A fan who was away while one game ended and the next began still replays correctly.
 

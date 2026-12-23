@@ -14,6 +14,8 @@ type Handler = (e: Envelope) => void;
 export interface Bus {
   publish(matchId: string, message: unknown): void;
   subscribe(fn: Handler): void;
+  /** Sends to the other instances only, and fails if it could not. */
+  relay(e: Envelope): Promise<void>;
   redis: Redis | null;
   /** Starts listening to other instances, where that is not always on. */
   listen?(): Promise<void>;
@@ -28,7 +30,7 @@ export function createBus(origin = config.instanceId, redisUrl = config.redisUrl
   let pub: Redis | null = null;
   let sub: Redis | null = null;
   if (redisUrl) {
-    pub = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    pub = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false, connectTimeout: 5000, commandTimeout: 2000 });
     sub = new Redis(redisUrl, { maxRetriesPerRequest: null });
     for (const c of [pub, sub]) c.on('error', (e) => console.error('[redis]', e.message));
     sub.subscribe(CHANNEL).catch(() => {});
@@ -37,14 +39,21 @@ export function createBus(origin = config.instanceId, redisUrl = config.redisUrl
       if (e.origin !== origin) deliver(e);
     });
   }
+  const relay = async (e: Envelope) => { await pub?.publish(CHANNEL, JSON.stringify(e)); };
   return {
     redis: pub,
+    relay,
     publish(matchId, message) {
       const e: Envelope = { origin, matchId, message };
       deliver(e);
-      pub?.publish(CHANNEL, JSON.stringify(e)).catch(() => {});
+      keepAlive(relay(e).catch(() => {}));
     },
     subscribe: (fn) => void handlers.push(fn),
+    /** Gives a new instance a moment to connect, so its first messages do not have to go the other way. */
+    listen: async () => {
+      const ready = (c: Redis | null) => (!c || c.status === 'ready' ? null : new Promise((ok) => c.once('ready', ok)));
+      await Promise.race([Promise.all([ready(pub), ready(sub)]), new Promise((ok) => setTimeout(ok, 1000))]);
+    },
     close() { pub?.disconnect(); sub?.disconnect(); },
   };
 }
@@ -53,7 +62,7 @@ export function createBus(origin = config.instanceId, redisUrl = config.redisUrl
 const MAX_NOTICE = 7900;
 
 /** Does what Redis does above, with Postgres LISTEN/NOTIFY. For hosts where instances come and go, so it connects when first needed. */
-export function createPgBus(url: string, origin = config.instanceId): Bus {
+export function createPgBus(url: string, origin: string = config.instanceId): Bus {
   const handlers: Handler[] = [];
   const deliver = (e: Envelope) => handlers.forEach((h) => h(e));
   let line: Promise<pg.Client> | null = null;
@@ -87,19 +96,55 @@ export function createPgBus(url: string, origin = config.instanceId): Bus {
       throw e;
     }
   };
-  return {
-    redis: null,
-    publish(matchId, message) {
-      const e: Envelope = { origin, matchId, message };
-      deliver(e);
+  const relay = (e: Envelope) => {
       let payload = JSON.stringify(e);
       // Only a full leaderboard gets this long. Other instances then show its top rows until their page next loads it.
       for (let rows = e.message.rows; Buffer.byteLength(payload) > MAX_NOTICE && rows?.length; payload = JSON.stringify({ ...e, message: { ...e.message, rows } })) rows = rows.slice(0, -5);
-      const sent = send(payload).catch((err) => console.error('[bus]', err.message));
-      keepAlive(sent);
+      return send(payload);
+  };
+  return {
+    redis: null,
+    relay,
+    publish(matchId, message) {
+      const e: Envelope = { origin, matchId, message };
+      deliver(e);
+      keepAlive(relay(e).catch((err) => console.error('[bus]', err.message)));
     },
     subscribe: (fn) => void handlers.push(fn),
     listen: async () => { await connect(); },
     close() { const l = line; line = null; l?.then((c) => c.end()).catch(() => {}); },
+  };
+}
+
+/** A ball has one second to reach every fan, so a slow Redis is given up on well before that, then left alone for a while. */
+const SLOW_MS = 400;
+const REST_MS = 10_000;
+
+/** Sends through `main`, and through `backup` whenever that fails or is slow. Every instance listens to both, so it does not matter which one another instance had to use. */
+export function createFallbackBus(main: Bus, backup: Bus, origin: string = config.instanceId, restMs = REST_MS): Bus {
+  const handlers: Handler[] = [];
+  let restUntil = 0;
+  const relay = async (e: Envelope) => {
+    if (Date.now() < restUntil) return backup.relay(e);
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('too slow')), SLOW_MS); });
+    try { await Promise.race([main.relay(e), slow]); }
+    catch (err) {
+      if (Date.now() >= restUntil) console.error('[bus] Redis failed, using Postgres:', (err as Error).message);
+      restUntil = Date.now() + restMs;
+      await backup.relay(e);
+    } finally { clearTimeout(timer); }
+  };
+  return {
+    redis: main.redis,
+    relay,
+    publish(matchId, message) {
+      const e: Envelope = { origin, matchId, message };
+      handlers.forEach((h) => h(e));
+      keepAlive(relay(e).catch((err) => console.error('[bus]', err.message)));
+    },
+    subscribe(fn) { handlers.push(fn); main.subscribe(fn); backup.subscribe(fn); },
+    listen: async () => { await Promise.all([main.listen?.(), backup.listen?.()]); },
+    close() { main.close(); backup.close(); },
   };
 }

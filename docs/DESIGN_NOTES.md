@@ -28,7 +28,7 @@ The browser also notices dead connections: 12 seconds of silence means reconnect
 
 1. **Chat fan-out, first.** Each message goes to everyone. At 50 messages a second that is 5 million sends a second. Balls are only 100,000 sends every 2.5 seconds. Fix: split chat into rooms of about a thousand and batch messages every 250 ms.
 2. **Then a reconnect storm.** If an instance dies, its fans all return and each replay reads Postgres. Reconnects are already spread out with random delays. Fix: keep the last few hundred balls in memory as ready-made JSON, so Postgres is read only for long absences.
-3. **Then sockets per process.** Node fan-out runs on one core. Fix: more instances, which already works through Redis pub/sub, or Postgres `LISTEN/NOTIFY` on Vercel. How many fans one instance holds has to be measured; this was tested with 50.
+3. **Then sockets per process.** Node fan-out runs on one core. Fix: more instances, which already works through Redis pub/sub, with Postgres `LISTEN/NOTIFY` as the fallback on Vercel. How many fans one instance holds has to be measured; this was tested with 50.
 4. **Then the leaderboard query,** which adds up every prediction. It is sent at most once a second, but each run gets slower. Fix: a Redis sorted set updated when an over is scored.
 
 What does not break is bowling: one short transaction per live match every few seconds, whatever the crowd.
