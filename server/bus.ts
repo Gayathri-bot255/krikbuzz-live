@@ -4,7 +4,8 @@ import { scrub } from './clean.ts';
 import { config } from './config.ts';
 import { keepAlive } from './serverless.ts';
 
-export type Envelope = { origin: string; matchId: string; message: any };
+/** `id` lets an instance drop the second copy of a message that came both ways. */
+export type Envelope = { origin: string; matchId: string; message: any; id?: string };
 type Handler = (e: Envelope) => void;
 
 /**
@@ -120,20 +121,40 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
 /** A ball has one second to reach every fan, so a slow Redis is given up on well before that, then left alone for a while. */
 const SLOW_MS = 400;
 const REST_MS = 10_000;
+/** How many recent message ids are remembered. The two copies arrive well within a second of each other. */
+const KEEP_IDS = 5000;
 
-/** Sends through `main`, and through `backup` whenever that fails or is slow. Every instance listens to both, so it does not matter which one another instance had to use. */
+/**
+ * Sends through `main` and `backup` together, and delivers whichever copy arrives first. The sender cannot know that
+ * another instance has lost its own Redis connection, so sending through Redis alone would leave that one silent.
+ */
 export function createFallbackBus(main: Bus, backup: Bus, origin: string = config.instanceId, restMs = REST_MS): Bus {
   const handlers: Handler[] = [];
   let restUntil = 0;
-  const relay = async (e: Envelope) => {
-    if (Date.now() < restUntil) return backup.relay(e);
+  let sent = 0;
+  const heard = new Set<string>();
+  const deliver = (e: Envelope) => {
+    if (e.id) {
+      if (heard.has(e.id)) return;
+      heard.add(e.id);
+      if (heard.size > KEEP_IDS) heard.delete(heard.values().next().value!);
+    }
+    handlers.forEach((h) => h(e));
+  };
+  main.subscribe(deliver);
+  backup.subscribe(deliver);
+  const relay = async (message: Envelope) => {
+    const e = { ...message, id: `${origin}:${++sent}` };
+    const copy = backup.relay(e);
+    keepAlive(copy.catch((err) => console.error('[bus]', err.message)));
+    if (Date.now() < restUntil) return copy;
     let timer: NodeJS.Timeout | undefined;
     const slow = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('too slow')), SLOW_MS); });
     try { await Promise.race([main.relay(e), slow]); }
     catch (err) {
       if (Date.now() >= restUntil) console.error('[bus] Redis failed, using Postgres:', (err as Error).message);
       restUntil = Date.now() + restMs;
-      await backup.relay(e);
+      await copy;
     } finally { clearTimeout(timer); }
   };
   return {
@@ -142,9 +163,9 @@ export function createFallbackBus(main: Bus, backup: Bus, origin: string = confi
     publish(matchId, message) {
       const e: Envelope = { origin, matchId, message };
       handlers.forEach((h) => h(e));
-      keepAlive(relay(e).catch((err) => console.error('[bus]', err.message)));
+      keepAlive(relay(e).catch(() => {})); // relay has already logged it
     },
-    subscribe(fn) { handlers.push(fn); main.subscribe(fn); backup.subscribe(fn); },
+    subscribe: (fn) => void handlers.push(fn),
     listen: async () => { await Promise.all([main.listen?.(), backup.listen?.()]); },
     close() { main.close(); backup.close(); },
   };

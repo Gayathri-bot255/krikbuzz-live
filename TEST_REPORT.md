@@ -5,7 +5,7 @@ Run on one Windows computer against the code on branch `cricbuzz-rapidapi`. "Sta
 | Check | Result |
 |---|---|
 | Type check, production build | Passed |
-| Automated tests | 200 of 200 passed. In one earlier run a chat timing test failed while the computer was busy; it passed 3 of 3 alone and in every full run since |
+| Automated tests | 202 of 202 passed. In one earlier run a chat timing test failed while the computer was busy; it passed 3 of 3 alone and in every full run since |
 | Real key, finished T20 (Sri Lanka v India) | Opened through the app with 5 requests: score, toss, squads, scorecard, last 15 balls. Totals add up to the final 169/5 |
 | Faults that real data showed, now fixed | Requests 1.1 s apart were refused; no balls were found when the newest page was all interviews; the provider's text of a wicket got into our line |
 | Postgres 17 in Docker | Contract tests 20 of 20. Upgrading a database without the new columns worked: old password refused, new one accepted |
