@@ -43,6 +43,7 @@ Usage is shown to an admin on any real match, at `GET /api/admin/provider`, and 
 - Every request is counted in Postgres under a lock before it leaves, so the budget holds across all server instances.
 - Lists may use half of a day's budget, opening a match three quarters, and a match in progress all of it.
 - A match is checked only while someone has it open. The wait is worked out from the time the match still needs and the requests left.
+- The reviewers' admin login is public, so "Load every ball" may use only half of a day's budget.
 - A timeout or 5xx is tried once more after a pause, and both tries count. After 429, 403 or repeated failures all requests rest. 204 means "nothing there" and is not an error.
 
 ## From the service to the fan
@@ -67,6 +68,10 @@ Usage is shown to an admin on any real match, at `GET /api/admin/provider`, and 
 | Commentary is our own, not the provider's text | Lines are built from the facts of the ball. An AI line carries the "AI" tag; a template line does not |
 | Tests and The Hundred have a scorecard page only | The other pages are built on innings of 20 or 50 six-ball overs |
 | Drawn portraits and crests | Each picture would cost a request |
+
+## Terms of use
+
+Not confirmed. The terms of this listing and of CricketData.org could not be found by searching. This is a third-party service, not an official Cricbuzz product. Before relying on it, read the Terms on the RapidAPI listing, above all about showing, storing and publicly displaying scores. `tests/fixtures/cricbuzz.ts` holds a few short real answers and would become public with the code.
 
 ## Not yet known
 

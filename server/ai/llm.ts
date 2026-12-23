@@ -3,6 +3,9 @@
  * all speak the OpenAI chat-completions format. If several keys are set, the
  * next provider is tried when one fails.
  */
+import '../config.ts'; // reads .env and repairs it first
+import { scrub } from '../clean.ts';
+
 interface Provider { name: string; url: string; key: string; model: string; pausedUntil: number; extra: Record<string, unknown> }
 
 const env = process.env;
@@ -42,13 +45,13 @@ export async function llmJson<T = any>(system: string, user: string, opts: { tim
         // Quota or bad key: stop asking for a while instead of failing on every ball.
         const wait = res.status === 429 ? Math.min(Number(res.headers.get('retry-after')) || 30, 600) : res.status < 500 ? 300 : 20;
         x.pausedUntil = Date.now() + wait * 1000;
-        console.error(`[ai] ${x.name} answered ${res.status}; pausing it for ${wait}s. ${(await res.text()).slice(0, 200)}`);
+        console.error(`[ai] ${x.name} answered ${res.status}; pausing it for ${wait}s. ${scrub((await res.text()).slice(0, 200), x.key)}`);
         continue;
       }
       const text: string = ((await res.json()) as any).choices?.[0]?.message?.content ?? '';
       return JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, '')) as T;
     } catch (e) {
-      console.error(`[ai] ${x.name}:`, (e as Error).message);
+      console.error(`[ai] ${x.name}:`, scrub((e as Error).message, x.key));
     }
   }
   return null;

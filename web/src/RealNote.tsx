@@ -16,6 +16,7 @@ export function RealNote() {
     <p className="notice real" role="status">
       <span><b>Real match.</b> Score from {r.source}{r.updatedAt && `, read ${ago(r.updatedAt, now)}`}.{live && (next > now ? ` Next check at about ${clock(r.nextAt!)}.` : ' Checking again now.')}</span>
       {r.problem && <span>{r.problem}</span>}
+      {r.backup && <span><b>Newer score</b> from {r.backup.source}, read {ago(r.backup.at, now)}: {r.backup.scores.map((s) => `${s.team} ${s.runs}/${s.wickets} (${s.overs})`).join(', ')}. The pages below catch up at the next check.</span>}
       {live && r.delayMs !== null && r.delayMs > 90_000 && <span>New balls last arrived about {Math.round(r.delayMs / 60_000)} minutes after they were bowled.</span>}
       {balls && gaps.length > 0 && <span>Ball-by-ball is stored for {gaps.map((c) => `${c.stored} of ${c.bowled} balls in innings ${c.innings}`).join(' and ')}. Totals and the scorecard cover the whole match.</span>}
     </p>

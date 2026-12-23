@@ -1,7 +1,10 @@
 import 'dotenv/config';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
+import { cleanSetting } from './clean.ts';
 
 const env = process.env;
+for (const [k, v] of Object.entries(env)) if (v?.trim().startsWith(`${k}=`)) env[k] = cleanSetting(k, v);
 const num = (key: string, fallback: number) => {
   const n = Number(env[key]);
   return env[key] && Number.isFinite(n) ? n : fallback;
@@ -10,6 +13,26 @@ const production = env.NODE_ENV === 'production';
 
 if (production && (env.JWT_SECRET ?? '').length < 32) {
   throw new Error('JWT_SECRET must be set to at least 32 characters in production (see .env.example).');
+}
+
+// The value is never put in these messages.
+if (env.DATABASE_URL && !/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) throw new Error('DATABASE_URL is not a postgres:// address.');
+if (env.VERCEL && !env.DATABASE_URL) throw new Error('DATABASE_URL must be set on Vercel: files written there are lost.');
+const redisOk = /^rediss?:\/\//.test(env.REDIS_URL ?? '');
+if (env.REDIS_URL && !redisOk) console.error('[config] REDIS_URL is not a redis:// address, so Redis is off.');
+
+/** Servers that share a database share this name. Anything else on the same Redis is kept apart, such as a computer running the app next to the live site. */
+function namespace() {
+  const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
+  if (!env.DATABASE_URL) return `local-${hash(`${hostname()}|${process.cwd()}|${env.DATA_DIR ?? ''}`)}`;
+  const u = new URL(env.DATABASE_URL);
+  return hash(`${u.hostname.replace('-pooler', '')}${u.pathname}`);
+}
+/** Push services want a real contact. The site's own address is one, so nobody's email has to be used. */
+function contact() {
+  const v = env.VAPID_SUBJECT ?? '';
+  if (/^(mailto:[^@\s]+@|https:\/\/)[^\s]+\.[^\s]+$/.test(v) && !/[@.]example(\.|$)/.test(v)) return v;
+  return env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : 'mailto:admin@example.com';
 }
 
 export const config = {
@@ -25,7 +48,10 @@ export const config = {
   serverless: !!env.VERCEL || env.SERVERLESS === 'true',
   /** Tables, teams and accounts are set up once per release instead of on every cold start. */
   release: env.VERCEL_DEPLOYMENT_ID || null,
-  redisUrl: env.REDIS_URL || null,
+  redisUrl: redisOk ? env.REDIS_URL! : null,
+  namespace: namespace(),
+  /** When the logins below were last set, in ms. An older deployment that wakes up cannot put old passwords back. */
+  credentialsAt: num('CREDENTIALS_SET_AT', 0),
   // Without a configured secret, dev tokens stop working when the server restarts.
   jwtSecret: env.JWT_SECRET || randomBytes(32).toString('hex'),
   /** An ordinary fan account for reviewers, listed in the README. */
@@ -63,5 +89,5 @@ export const config = {
   commentaryIntervalMs: num('COMMENTARY_INTERVAL_MS', 5000),
   /** `watched`: call the LLM only while a fan is connected. `always`: call it for every ball, 24/7. */
   commentaryMode: env.COMMENTARY_MODE === 'always' ? 'always' : 'watched',
-  vapidSubject: env.VAPID_SUBJECT || 'mailto:admin@example.com',
+  vapidSubject: contact(),
 };

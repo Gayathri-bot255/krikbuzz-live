@@ -5,7 +5,12 @@ Run on one Windows computer against the code on branch `cricbuzz-rapidapi`. "Sta
 | Check | Result |
 |---|---|
 | Type check, production build | Passed |
-| Automated tests | 182 of 182 passed, 32 of them for the Cricbuzz source |
+| Automated tests | 194 of 194 passed: 33 for the Cricbuzz source, 11 for settings and logins |
+| Postgres 17 in Docker | Contract tests 20 of 20. Upgrading a database without the new columns worked: old password refused, new one accepted |
+| Real Redis Cloud, two instances | 50 of 50 messages arrived, slowest 98 ms |
+| `npm audit`, packages used in production | 0 known problems |
+| Settings check | Redis, Gemini, Groq, OpenRouter and CricketData.org answered, with the keys that are about to be replaced |
+| Live site (older version), 50 clients | 0 balls missed, at most 106 ms apart |
 | Contract of the brief, local server | 25 of 25 passed. The first run gave 24: the check could not cope with a server that had just started. The check was corrected, not the scoring |
 | 50 clients on `demo`, local | 8 balls to each, 0 missing, at most 6.2 ms apart |
 | 50 clients on a stand-in real match | 16 balls to each, in order, no gaps or repeats, at most 260 ms apart, while the other checks ran |

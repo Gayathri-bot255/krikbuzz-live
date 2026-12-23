@@ -331,6 +331,23 @@ describe('a real match on the site', () => {
     expect(await balls()).toEqual(before);
     expect(JSON.stringify(body)).not.toContain(KEY);
   });
+  it('offers the second service\'s newer score while this one is behind, without mixing them', async () => {
+    await get('/api/real');
+    const m = (await get('/api/matches/c-900')).body.match as MatchInfo;
+    expect(m.real!.backup).toBeNull();
+    const twin = { id: 'r-1', name: '', format: 'T20', venue: '', startsAt: m.startsAt, state: 'live', status: 'In play', teams: m.teams, scores: [{ team: m.teams[0].name, innings: 1, runs: 199, wickets: 3, overs: '19.0' }] };
+    const feed = app.feed as any;
+    const real = feed.opts.backup;
+    feed.opts.backup = async () => ({ configured: true, matches: [twin], updatedAt: new Date().toISOString(), error: null });
+    feed.second = null;
+    try {
+      expect((await get('/api/matches/c-900')).body.match.real.backup).toBeNull(); // ours is fresh
+      await db.query(`UPDATE matches SET state = jsonb_set(state, '{updatedAt}', $1) WHERE id = 'c-900'`, [String(Date.now() - 10 * 60_000)]);
+      const late = (await get('/api/matches/c-900')).body.match as MatchInfo;
+      expect(late.real!.backup).toMatchObject({ source: 'CricketData.org', scores: [{ runs: 199 }] });
+      expect(late.scores).toEqual(m.scores);
+    } finally { feed.opts.backup = real; feed.second = null; }
+  });
   it('spreads what is left of the day over what is left of the match', async () => {
     const wait = async (dailyBudget: number) => {
       await wipe();

@@ -74,6 +74,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
       // An alert for something that happened long ago would mislead.
       if (wicket && !opened && Date.now() - Date.parse(wicket.at) < 15 * 60_000) keepAlive(push.wicket(wicket).catch((e) => console.error('[push]', e.message)));
     },
+    backup: () => real.list(),
     onChange: (id) => keepAlive(afterPoll(id).catch((e) => console.error('[real match]', e.message))),
   });
   store.real = feed;
@@ -89,7 +90,22 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
       bus.publish(id, { type: 'summary', summary });
     }
   };
-  const watching = setInterval(() => { for (const id of hub.watched()) if (isRealId(id)) keepAlive(feed.touch(id)); }, 3000);
+  /** While the first service is behind, open pages are told when the second one has a newer score. */
+  const backups = new Map<string, string>();
+  let ticks = 0;
+  const offerBackup = async (id: string) => {
+    const match = await store.match(id);
+    const at = match.real?.backup?.at ?? '';
+    if (at !== (backups.get(id) ?? '')) bus.publish(id, { type: 'match', match });
+    backups.set(id, at);
+  };
+  const watching = setInterval(() => {
+    ticks++;
+    for (const id of hub.watched()) if (isRealId(id)) {
+      keepAlive(feed.touch(id));
+      if (ticks % 20 === 0) keepAlive(offerBackup(id).catch((e) => console.error('[backup score]', e.message)));
+    }
+  }, 3000);
   const limiter = new RateLimiter(bus.redis, serverless ? db : null);
 
   /** At most one leaderboard broadcast a second per match, however many fans predict at once. */

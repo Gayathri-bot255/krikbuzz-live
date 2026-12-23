@@ -48,13 +48,14 @@ const cardKey = (live: Live | null) => (live ? live.innings.map((i) => `${i.inni
 const plain = (id: string) => id.replace(/^(c-|r-cb)/, '');
 const names = (m: RealMatch) => m.teams.map((t) => t.name.toLowerCase().replace(/[^a-z0-9]/g, '')).sort().join('|');
 
+const same = (a: RealMatch, b: RealMatch) => names(a) === names(b) && a.format === b.format && !!a.startsAt && !!b.startsAt && Math.abs(Date.parse(a.startsAt) - Date.parse(b.startsAt)) < 12 * HOUR;
+
 /**
  * One list from both services. The same match in both is shown once: it opens the page with ball-by-ball,
  * and carries whichever score was read later.
  */
 export function combine(other: RealList, mine: RealList): RealList {
   if (!mine.configured) return other;
-  const same = (a: RealMatch, b: RealMatch) => names(a) === names(b) && a.format === b.format && !!a.startsAt && !!b.startsAt && Math.abs(Date.parse(a.startsAt) - Date.parse(b.startsAt)) < 12 * HOUR;
   const used = new Set<RealMatch>();
   const newer = (other.updatedAt ?? '') > (mine.updatedAt ?? '');
   const matches = mine.matches.map((m) => {
@@ -89,7 +90,7 @@ export function totals(deliveries: Delivery[], anchor: (innings: 1 | 2) => { run
   return out;
 }
 
-export interface FeedOptions { onBalls?: (fresh: Ball[], opened: boolean) => void; onChange?: (id: string) => void }
+export interface FeedOptions { onBalls?: (fresh: Ball[], opened: boolean) => void; onChange?: (id: string) => void; /** The second service's list. */ backup?: () => Promise<RealList> }
 
 export class RealFeed {
   private db: Db;
@@ -185,6 +186,17 @@ export class RealFeed {
   }
 
   /* ---------- One match ---------- */
+
+  private second: { at: number; list: Promise<RealList> } | null = null;
+  /** The second service's score, when it was read clearly later than ours. */
+  private async backup(m: RealMatch, readAt: number | null): Promise<NonNullable<MatchInfo['real']>['backup']> {
+    if (!this.opts.backup || m.state === 'completed' || Date.now() - (readAt ?? 0) < 2 * MINUTE) return null;
+    if (!this.second || Date.now() - this.second.at > 30_000) this.second = { at: Date.now(), list: this.opts.backup() };
+    const list = await this.second.list.catch((e) => { this.log(e); return null; });
+    const twin = list?.matches.find((o) => same(o, m));
+    if (!twin?.scores.length || !list!.updatedAt || Date.parse(list!.updatedAt) < (readAt ?? 0) + MINUTE) return null;
+    return { source: 'CricketData.org', at: list!.updatedAt, status: twin.status, scores: twin.scores };
+  }
 
   private async row(id: string): Promise<Row | null> {
     const [r] = await this.db.query(`SELECT state, status, last_seq, game_start_seq FROM matches WHERE id = $1 AND source = 'cricbuzz'`, [id]);
@@ -425,6 +437,7 @@ export class RealFeed {
 
   /**
    * Every ball of a match, back to the first. Costs about one request for 18 balls, so an admin asks for it.
+   * The admin login is public, for reviewers, so this may use only half of a day's budget.
    * It stops early if the allowance runs out, and keeps what it has.
    */
   async loadAll(id: string): Promise<{ balls: number; complete: boolean }> {
@@ -436,14 +449,14 @@ export class RealFeed {
     try {
       const path = `/mcenter/v1/${plain(id)}`;
       let raw: any;
-      try { raw = await this.api.get(`${path}/comm`, 'live'); } catch (e) { throw new HttpError(503, 'score_service', (e as Error).message); }
+      try { raw = await this.api.get(`${path}/comm`, 'list'); } catch (e) { throw new HttpError(503, 'score_service', (e as Error).message); }
       if (!raw) throw new HttpError(409, 'no_balls', 'The score service has no ball-by-ball for this match.');
       const live = readLive(raw, row.state.info);
       let { deliveries: found, before } = readPage(raw);
       const begun = () => found.length > 0 && found[0].innings === 1 && found[0].count === 1;
       try {
         while (!begun() && before !== null && found.length) {
-          const older = await this.older(path, found[0].innings, before, 'live');
+          const older = await this.older(path, found[0].innings, before, 'list');
           const more = older.deliveries.filter((d) => !found.some((f) => f.sourceId === d.sourceId));
           if (!more.length) break;
           found = [...more, ...found].sort(inOrder);
@@ -485,7 +498,7 @@ export class RealFeed {
       real: {
         source: 'Cricbuzz', series: m.series ?? '', status: m.status, overs: FOLLOWED[m.format] ?? 20, ballsLeft: s.live?.ballsLeft ?? null, target: cards[1]?.target ?? null,
         updatedAt: s.updatedAt ? new Date(s.updatedAt).toISOString() : null, nextAt: s.nextAt ? new Date(s.nextAt).toISOString() : null, delayMs: s.delayMs, cards,
-        coverage: cards.map((c) => ({ innings: c.innings, stored: have.find((h) => h.innings === c.innings)?.stored ?? 0, bowled: c.legalBalls })), predictionsClosed: PREDICTIONS_CLOSED, problem: s.problem,
+        coverage: cards.map((c) => ({ innings: c.innings, stored: have.find((h) => h.innings === c.innings)?.stored ?? 0, bowled: c.legalBalls })), predictionsClosed: PREDICTIONS_CLOSED, problem: s.problem, backup: await this.backup(m, s.updatedAt),
       },
     };
   }

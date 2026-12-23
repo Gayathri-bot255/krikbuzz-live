@@ -47,7 +47,7 @@ erDiagram
 
 | Table | Key | Notes |
 |---|---|---|
-| `users` | `id`, unique `email` | scrypt password hash, `role` is `fan` or `admin` |
+| `users` | `id`, unique `email` | scrypt password hash, `role` is `fan` or `admin`. `token_version` goes up when a password changes, which ends that account's sessions |
 | `teams`, `players` | `short`; `(team, squad_no)` | 8 teams of 13 |
 | `matches` | `id` | `status`, `starts_at`, `toss_winner`, `toss_decision`, `last_seq`, simulator state and lease. `source` is `sim` or `cricbuzz`; for a real match `state` holds its score, scorecard and next check |
 | `match_squads` | `(match_id, team, squad_no)` | All 26 players of a match: `playing`, `captain`, `keeper` |
@@ -145,5 +145,9 @@ Where the brief left room, this is how it was read.
 **Earlier games are read, not replayed.** `GET /api/matches/:id/games/:game` returns a finished game's stored balls, and the same scorecard and analytics code draws them. It works for the games kept by `DEMO_RETAIN_GAMES`; older ones keep only their result.
 
 **Reactions are not stored.** They go through the bus to every fan and are gone, so a burst of them never touches Postgres.
+
+**Logins follow the settings.** On the first start of a release the admin and fan accounts take the passwords in the environment, and an account no longer named there is locked. `CREDENTIALS_SET_AT` records when the logins were set, so an older deployment that wakes up cannot put old ones back.
+
+**One Redis can serve more than one copy.** Channel names include a hash of the database's address. The live site and a computer running the app can use the same Redis without sending each other balls.
 
 **Roles come from the database on every request.** Sign-up ignores any `role` it is sent. The admin exists only through the server's environment.

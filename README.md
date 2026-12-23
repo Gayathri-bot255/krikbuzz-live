@@ -71,7 +71,7 @@ To run it as in production: `npm run build`, then `npm start`, then open http://
 
 Set `RAPIDAPI_KEY` in `.env` (Cricbuzz Cricket on RapidAPI), then run `npm run test:provider` to check it. Real T20s and ODIs then open in the same pages as the simulated match. [RAPIDAPI_INTEGRATION.md](RAPIDAPI_INTEGRATION.md) explains the free plan's limits, the budgets and what differs; [API_ENDPOINT_MAPPING.md](API_ENDPOINT_MAPPING.md) lists every endpoint used or skipped.
 
-If both sources are set, each match is listed once, with the newer score.
+Cricbuzz is the main source: its match opens the full pages. CricketData.org fills in: matches Cricbuzz does not list, and a newer score while Cricbuzz is behind, out of requests or down. That score is shown beside the main one with its source and age, never mixed into it.
 
 ## Real live scores from CricketData.org
 
@@ -122,6 +122,7 @@ Overs are numbered from 1 everywhere: the over shown as 12.1 to 12.6 is over 13.
 npm test                                        # unit, AI guardrail and contract tests
 npm run test:live -- https://your-app.example   # 50 clients against a running site
 npm run test:contract -- https://your-app.example  # every endpoint of the brief against a running site
+npm run check:env                               # every setting and connection; prints no values
 npm run test:provider                           # the RapidAPI key, with at most 4 requests
 ```
 
@@ -137,7 +138,7 @@ One service serves the API, the WebSocket and the website, so there is one live 
   1. `npx vercel link`
   2. `npx vercel integration add neon --billing-plan free_v3 --meta region=sin1 --meta auth=false` creates the database and sets `DATABASE_URL`.
   3. `npx vercel integration add redis --billing-plan 26480 --meta Region=sin1` creates the free Redis and sets `REDIS_URL`. Without it, Postgres carries the messages between instances.
-  4. `npm run vercel:env` copies the logins and AI keys from `.env`.
+  4. `npm run vercel:env` copies the logins and keys from `.env`, and makes a new JWT secret, which logs everyone out.
   5. `npx vercel deploy --prod`
 
   A function cannot run while nobody is connected. The match runs live while anyone is watching, and the next visitor's first request bowls every ball that was missed, each with the time it was due (see ARCHITECTURE.md). A socket is closed after 5 minutes; the page reconnects and replays what it missed.
@@ -177,5 +178,6 @@ How AI was used to build this project. Keep adding a line for each session.
 | 23 Dec 2026 | Claude Code (Anthropic) | Made real scores the front page, fixed innings credited to the wrong team, saved calls for when real matches are on, and added a contract check for the live site |
 | 23 Dec 2026 | Claude Code (Anthropic) | Added Redis pub/sub to the Vercel deployment with Postgres as the fallback, and tested it with two instances while Redis was frozen |
 | 23 Dec 2026 | Claude Code (Anthropic) | Added real matches from Cricbuzz Cricket on RapidAPI to the existing pages, with request budgets, tests on saved answers, and the audit, endpoint, integration, deployment and test documents |
+| 23 Dec 2026 | Claude Code (Anthropic) | Checked settings and secrets: password changes now end sessions, older deployments cannot restore old logins, Redis is kept apart per site, passwords stay out of logs, with tests and a settings check |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

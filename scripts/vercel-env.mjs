@@ -1,17 +1,23 @@
 /**
  * Copies the app's settings from .env to the linked Vercel project (production): npm run vercel:env
  * Values are passed through stdin and never printed. JWT_SECRET is made fresh, so it is not shared with this computer.
+ * Stops if a secret known to be exposed is still in .env. CREDENTIALS_SET_AT keeps older deployments from restoring old logins.
  * Add --dry-run to see only the names.
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'dotenv';
+import { isExposed } from './exposed.mjs';
 
 const NAMES = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'TEST_FAN_EMAIL', 'TEST_FAN_PASSWORD', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'CRICKET_API_KEY',
-  'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'CRICKET_API_BASE_URL', 'CRICKET_LOCATION', 'CRICKET_TIMEZONE', 'CRICBUZZ_DAILY_BUDGET', 'CRICBUZZ_MONTHLY_BUDGET', 'CRICBUZZ_FASTEST_POLL_MS', 'CRICBUZZ_REQUEST_GAP_MS'];
+  'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'CRICKET_API_BASE_URL', 'CRICKET_LOCATION', 'CRICKET_TIMEZONE', 'CRICBUZZ_DAILY_BUDGET', 'CRICBUZZ_MONTHLY_BUDGET', 'CRICBUZZ_FASTEST_POLL_MS', 'CRICBUZZ_REQUEST_GAP_MS', 'VAPID_SUBJECT'];
 const env = parse(readFileSync('.env'));
-const values = { JWT_SECRET: randomBytes(32).toString('hex'), ...Object.fromEntries(NAMES.filter((n) => env[n]).map((n) => [n, env[n]])) };
+const tidy = (n) => { let v = (env[n] ?? '').trim(); while (v.startsWith(`${n}=`)) v = v.slice(n.length + 1).trim(); return v; };
+for (const n of NAMES) env[n] = tidy(n);
+const old = NAMES.filter((n) => isExposed(n, env[n]));
+if (old.length) { console.error(`Nothing was sent. These still hold the exposed value: ${old.join(', ')}. Replace them in .env first.`); process.exit(1); }
+const values = { CREDENTIALS_SET_AT: String(Date.now()), JWT_SECRET: randomBytes(32).toString('hex'), ...Object.fromEntries(NAMES.filter((n) => env[n]).map((n) => [n, env[n]])) };
 let failed = false;
 for (const [name, value] of Object.entries(values)) {
   if (process.argv.includes('--dry-run')) { console.log(`would set ${name}`); continue; }

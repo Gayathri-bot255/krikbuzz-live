@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import pg from 'pg';
+import { scrub } from './clean.ts';
 import { config } from './config.ts';
 import { keepAlive } from './serverless.ts';
 
@@ -22,7 +23,7 @@ export interface Bus {
   close(): void;
 }
 
-const CHANNEL = 'krikbuzz:events';
+const CHANNEL = `krikbuzz:${config.namespace}:events`;
 
 export function createBus(origin = config.instanceId, redisUrl = config.redisUrl): Bus {
   const handlers: Handler[] = [];
@@ -32,7 +33,7 @@ export function createBus(origin = config.instanceId, redisUrl = config.redisUrl
   if (redisUrl) {
     pub = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false, connectTimeout: 5000, commandTimeout: 2000 });
     sub = new Redis(redisUrl, { maxRetriesPerRequest: null });
-    for (const c of [pub, sub]) c.on('error', (e) => console.error('[redis]', e.message));
+    for (const c of [pub, sub]) c.on('error', (e) => console.error('[redis]', scrub(e.message)));
     sub.subscribe(CHANNEL).catch(() => {});
     sub.on('message', (_ch, raw) => {
       const e = JSON.parse(raw) as Envelope;

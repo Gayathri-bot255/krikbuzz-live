@@ -17,6 +17,8 @@
     "test:live": "tsx scripts/live-check.ts",
     "test:contract": "tsx scripts/contract-check.ts",
     "test:provider": "tsx scripts/provider-check.ts",
+    "check:env": "tsx scripts/check-env.ts",
+    "env:rotate": "node scripts/rotate-logins.mjs",
     "vercel:env": "node scripts/vercel-env.mjs",
     "icons": "node scripts/make-icons.mjs"
   },

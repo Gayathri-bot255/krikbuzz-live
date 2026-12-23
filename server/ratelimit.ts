@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
+import { config } from './config.ts';
 import type { Db } from './db.ts';
 import { HttpError } from './errors.ts';
 
@@ -54,6 +55,6 @@ export class RateLimiter {
          return math.max(1, math.ceil(first[2] + ARGV[2] - ARGV[1]))
        end
        redis.call('ZADD', KEYS[1], ARGV[1], ARGV[4]); redis.call('PEXPIRE', KEYS[1], ARGV[2]); return 0`,
-      1, `krikbuzz:rl:${key}`, now, windowMs, max, randomUUID()));
+      1, `krikbuzz:${config.namespace}:rl:${key}`, now, windowMs, max, randomUUID()));
   }
 }

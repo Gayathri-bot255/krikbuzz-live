@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS users (
   role text NOT NULL DEFAULT 'fan' CHECK (role IN ('fan','admin')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Raised when a password changes, which ends every session of that account.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS teams (
   short text PRIMARY KEY,
   name text NOT NULL,

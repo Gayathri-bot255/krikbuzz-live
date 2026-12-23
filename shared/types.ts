@@ -144,6 +144,8 @@ export interface RealInfo {
   predictionsClosed: string;
   /** Set when the newest attempt to refresh failed or was not allowed. */
   problem: string | null;
+  /** A newer score from the second service, while the first one is behind. Shown beside the score, never mixed into it. */
+  backup: { source: 'CricketData.org'; at: string; status: string; scores: RealMatch['scores'] } | null;
 }
 
 export type ServerMessage =
