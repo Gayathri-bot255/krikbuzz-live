@@ -4,7 +4,7 @@ A live cricket match centre with AI. A simulated T20 with id `demo` never stops:
 
 ![Desktop](docs/desktop.png)
 
-**Live link:** https://krikbuzz-live-snowy.vercel.app
+**Live link:** https://krikbuzz-live-zeta-two.vercel.app
 
 ## Test logins
 
