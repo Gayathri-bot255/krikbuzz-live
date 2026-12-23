@@ -66,7 +66,7 @@ export function AskPanel() {
       <div className="where"><label><Past aria-hidden />Search in <select value={game ?? ''} onChange={(e) => setGame(e.target.value ? Number(e.target.value) : null)}>
         {!past && <option value="">{match.status === 'live' ? 'Live, ' : ''}{matchName(match)}</option>}{earlier.map((r) => <option key={r.game} value={r.game}>{matchName({ id: 'demo', game: r.game })}</option>)}</select></label>
         <More href={link(route, { game: null, page: 'history' })}>All matches</More></div>
-      <p className="hint">Ask about a player, an over{match.id === 'demo' ? ' or an earlier match. A match named in your question takes priority.' : ', the toss or the squads.'}</p>
+      <p className="hint">Ask about a player, an over{match.real ? ', the toss or the squads. Answers come from the balls and scorecard stored for this real match.' : match.id === 'demo' ? ' or an earlier match. A match named in your question takes priority.' : ', the toss or the squads.'}</p>
       <form onSubmit={(e) => { e.preventDefault(); void ask(text); }}>
         <label className="sr" htmlFor="ask-text">Your question</label>
         <input id="ask-text" value={text} maxLength={300} autoComplete="off" enterKeyHint="send" placeholder={listening ? 'Listening' : 'Ask a match question'} onChange={(e) => setText(e.target.value)} />

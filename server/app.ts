@@ -6,12 +6,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import { ask, pickGame, toHindi } from './ai/ask.ts';
 import { Commentator, dataLine } from './ai/commentary.ts';
-import { llmProviders } from './ai/llm.ts';
+import { llmAvailable, llmProviders } from './ai/llm.ts';
 import { moderate } from './ai/moderation.ts';
 import { summarise, summaryFromData } from './ai/summary.ts';
 import { Auth } from './auth.ts';
 import { createBus, createFallbackBus, createPgBus } from './bus.ts';
 import { config } from './config.ts';
+import { CricbuzzClient, type Settings } from './cricbuzz/client.ts';
+import { RealFeed, combine } from './cricbuzz/feed.ts';
 import type { Db } from './db.ts';
 import { FORCEABLE } from './engine.ts';
 import { HttpError } from './errors.ts';
@@ -21,7 +23,7 @@ import { RealScores } from './real.ts';
 import { RateLimiter } from './ratelimit.ts';
 import { keepAlive } from './serverless.ts';
 import { Simulator } from './simulator.ts';
-import { Store } from './store.ts';
+import { Store, isRealId } from './store.ts';
 import { OVERS_PER_INNINGS, bucketFor } from '../shared/cricket.ts';
 import { BUCKETS, REACTIONS, type Ball, type MatchInfo } from '../shared/types.ts';
 
@@ -42,9 +44,9 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   throw new HttpError(400, 'invalid_input', issue.path.length && /^Invalid/.test(issue.message) ? `${issue.path.join('.')}: ${issue.message}` : issue.message);
 }
 
-export interface Running { server: Server; store: Store; simulator: Simulator; hub: Hub; close(): Promise<void> }
+export interface Running { server: Server; store: Store; simulator: Simulator; hub: Hub; feed: RealFeed; close(): Promise<void> }
 
-export async function createApp(db: Db, opts: { simulate?: boolean; serverless?: boolean } = {}): Promise<Running> {
+export async function createApp(db: Db, opts: { simulate?: boolean; serverless?: boolean; cricbuzz?: Settings } = {}): Promise<Running> {
   const store = new Store(db);
   const auth = new Auth(db);
   const push = new Push(db);
@@ -64,6 +66,30 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
     active: (yes) => { if (yes) void simulator.start(announce); else simulator.stop(); },
   });
   const commentator = new Commentator(store, bus, (id) => hub.fans(id));
+  /** Real matches. Everything after the balls are published runs behind the feed. */
+  const feed: RealFeed = new RealFeed(db, bus, new CricbuzzClient(db, opts.cricbuzz), {
+    onBalls: (fresh, opened) => {
+      if (llmAvailable()) fresh.forEach((b) => commentator.add(b)); // each already has a plain line; this one may replace it
+      const wicket = fresh.findLast((b) => b.wicket);
+      // An alert for something that happened long ago would mislead.
+      if (wicket && !opened && Date.now() - Date.parse(wicket.at) < 15 * 60_000) keepAlive(push.wicket(wicket).catch((e) => console.error('[push]', e.message)));
+    },
+    onChange: (id) => keepAlive(afterPoll(id).catch((e) => console.error('[real match]', e.message))),
+  });
+  store.real = feed;
+  const afterPoll = async (id: string) => {
+    const match = await store.match(id);
+    bus.publish(id, { type: 'match', match });
+    const have = await store.summaries(id);
+    for (const card of match.real!.cards) {
+      const done = match.status === 'completed' || match.real!.cards.length > card.innings;
+      if (!done || !card.legalBalls || !card.bowling.length || have.some((s) => s.innings === card.innings)) continue;
+      const summary = await summarise([], card.innings, { cards: match.real!.cards, result: match.result });
+      await store.saveSummary(id, summary);
+      bus.publish(id, { type: 'summary', summary });
+    }
+  };
+  const watching = setInterval(() => { for (const id of hub.watched()) if (isRealId(id)) keepAlive(feed.touch(id)); }, 3000);
   const limiter = new RateLimiter(bus.redis, serverless ? db : null);
 
   /** At most one leaderboard broadcast a second per match, however many fans predict at once. */
@@ -194,11 +220,13 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
     res.json({ results: await store.results({ before: before || undefined, team: team || undefined }), standings: await store.standings() });
   });
   // Real cricket. Kept apart from /matches, which the simulated matches and the contract own.
-  api.get('/real', async (_req, res) => void res.json(await real.list()));
+  api.get('/real', async (_req, res) => { const [other, mine] = await Promise.all([real.list(), feed.list()]); res.json(combine(other, mine)); });
   api.get('/real/:id', async (req, res) => {
     await limiter.check(`real:${req.ip}`, 60, 60_000, 'Too many requests from this network.');
-    res.json(await real.detail(req.params.id));
+    res.json(req.params.id.startsWith('r-cb') ? await feed.detail(req.params.id) : await real.detail(req.params.id));
   });
+  // A real match is fetched the first time anyone opens it.
+  api.use('/matches/:id', async (req, _res, next) => { if (isRealId(req.params.id)) await feed.open(req.params.id, keepAlive); next(); });
   api.get('/matches/:id', async (req, res) => {
     const match = await store.match(req.params.id);
     res.json({ match, squads: await store.squads(match.id), summaries: await store.summaries(match.id), fans: hub.fans(match.id) });
@@ -248,7 +276,7 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
     // Only the demo match has earlier games of its own. A game named in the question beats the one chosen on the page.
     const named = match.id === 'demo' ? pickGame(question, match.game) : null;
     const wanted = named?.game ?? game ?? match.game;
-    let data = { match, squads, previous: await previousGame(match), balls: [] as Ball[] };
+    let data = { match, squads, previous: match.real ? null : await previousGame(match), balls: [] as Ball[] };
     let about = '';
     if (wanted === match.game) data.balls = await store.ballsOfGame(match.id, match.game);
     else {
@@ -282,6 +310,15 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
     const { event, balls } = parse(Simulate, req.body);
     res.json({ balls: await simulator.bowlNow(String(req.params.id), balls, event) });
     keepAlive(commentator.flush());
+  });
+
+  /** How much of the score service's allowance is used. Never includes the key. */
+  api.get('/admin/provider', auth.required, auth.adminOnly, async (_req, res) => void res.json(await feed.api.usage()));
+  /** Fetches every ball of a real match, back to the first. Costs about one request for 18 balls. */
+  api.post('/matches/:id/load-balls', auth.required, auth.adminOnly, async (req, res) => {
+    const id = String(req.params.id);
+    if (!isRealId(id)) throw new HttpError(409, 'not_real', 'Only real matches are loaded from the score service.');
+    res.json(await feed.loadAll(id));
   });
 
   // --- Wicket alerts
@@ -322,8 +359,9 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
   console.log(`[ai] ${llmProviders.length ? llmProviders.join(', ') : 'no LLM key set: commentary, Q&A and moderation use the rule-based fallback'}`);
 
   return {
-    server, store, simulator, hub,
+    server, store, simulator, hub, feed,
     async close() {
+      clearInterval(watching);
       boardTimers.forEach(clearTimeout);
       simulator.stop();
       commentator.close();

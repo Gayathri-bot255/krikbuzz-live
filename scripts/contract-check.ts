@@ -49,13 +49,14 @@ check('Balls after since, in order, no gaps', all.every((b, i) => b.type === 'ba
 const cut = all.at(-4).seq;
 check('since is exclusive', (await call('GET', `/api/matches/demo/balls?since=${cut}`)).body.balls[0].seq === cut + 1);
 let wrong = 0; let key = ''; let runs = 0; let wickets = 0; let legal = 0;
-const firstWhole = all.findIndex((b, i) => i > 0 && b.game !== all[i - 1].game);
+// A server that has just started has only one game, stored from its first ball.
+const firstWhole = all[0].seq === 1 ? 0 : all.findIndex((b, i) => i > 0 && b.game !== all[i - 1].game);
 for (const b of all.slice(firstWhole)) {
   if (key !== `${b.game}.${b.innings}`) { key = `${b.game}.${b.innings}`; runs = wickets = legal = 0; }
   runs += b.runs; if (b.wicket) wickets++; if (b.legal) legal++;
   if (b.score.runs !== runs || b.score.wickets !== wickets || b.score.overs !== `${Math.floor(legal / 6)}.${legal % 6}`) wrong++;
 }
-check('Runs, wickets and overs right on every ball (legal balls only)', firstWhole > 0 && wrong === 0, `${all.length - firstWhole} balls added up again`);
+check('Runs, wickets and overs right on every ball (legal balls only)', firstWhole >= 0 && wrong === 0, `${all.length - firstWhole} balls added up again`);
 
 // WebSocket: replay first, then live balls and chat
 const seen: any[] = [];

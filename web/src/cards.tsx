@@ -7,7 +7,7 @@ import { BUCKETS, type Ball, type Bucket, type MatchInfo, type Prediction, type 
 import { ApiError, api } from './api.ts';
 import { Avatar } from './art/avatar.tsx';
 import { Crest } from './art/crests.tsx';
-import { KIT, short, side, useApp } from './ctx.ts';
+import { KIT, oversOf, short, side, useApp } from './ctx.ts';
 import { Donut } from './charts.tsx';
 import { clock, dayClock, shortDate, tossText } from './format.ts';
 import { Matchups, Replay } from './modals.tsx';
@@ -19,15 +19,16 @@ export function Tiles() {
   const { balls, cards, match, route } = useApp();
   const card = cards.at(-1);
   if (!card) return null;
-  const a = analyse(balls, card);
+  const a = analyse(balls, card, oversOf(match));
   const recent = a.overs.slice(-5);
   const peak = Math.max(...recent.map((o) => o.runs), 1);
   const best = cards.flatMap((c) => c.batting.map((b) => ({ ...b, team: c.team }))).sort((x, y) => y.runs - x.runs || x.balls - y.balls)[0];
+  if (!best) return null; // a real innings whose scorecard has not arrived yet
   const share = card.runs ? Math.round((a.boundaryRuns * 100) / card.runs) : 0;
   const code = short(match, card.team);
   return (
     <div className="tiles">
-      <a className="card" href={link(route, { page: 'analytics' })}><div><small>Last {recent.length} over{recent.length === 1 ? '' : 's'}, {code}</small><p><strong>{recent.reduce((n, o) => n + o.runs, 0)}</strong> / {recent.reduce((n, o) => n + o.wickets, 0)}</p></div>
+      <a className="card" href={link(route, { page: 'analytics' })}><div><small>Last {recent.length} over{recent.length === 1 ? '' : 's'}, {code}</small><p>{recent.length ? <><strong>{recent.reduce((n, o) => n + o.runs, 0)}</strong> / {recent.reduce((n, o) => n + o.wickets, 0)}</> : 'No full over yet'}</p></div>
         <span className="spark" aria-hidden="true">{a.overs.slice(-10).map((o) => <i key={o.over} style={{ height: `${Math.max((o.runs * 100) / Math.max(peak, ...a.overs.slice(-10).map((x) => x.runs)), 6)}%` }} />)}</span><ArrowUpRight className="go" aria-hidden /></a>
       <a className="card" href={link(route, { page: 'analytics' })}><div><small>Boundary runs, {code}</small><p><strong>{a.boundaryRuns}</strong> of {card.runs}</p></div>
         <Donut size={52} parts={[{ value: a.boundaryRuns, colour: 'var(--blue)' }, { value: card.runs - a.boundaryRuns, colour: 'transparent' }]}><b>{share}%</b></Donut><ArrowUpRight className="go" aria-hidden /></a>
@@ -51,7 +52,7 @@ function Ticket({ m }: { m: MatchInfo }) {
 }
 export function RealTicket({ m }: { m: RealMatch }) {
   return (
-    <a className="ticket" href={`#${m.id}`}>
+    <a className="ticket" href={`#${m.id}`} title={m.series || undefined}>
       <span className={`when ${m.state}`}>{m.state === 'live' ? `Live, ${m.format}` : m.state === 'completed' ? `Result, ${m.format}${m.startsAt ? `, ${shortDate(m.startsAt)}` : ''}` : `${m.startsAt ? dayClock(m.startsAt) : 'Soon'}, ${m.format}`}</span>
       {m.teams.map((t) => <span className="side" key={t.name}><span>{t.name}</span><b>{m.scores.filter((s) => s.team === t.name).map((s) => `${s.runs}/${s.wickets}`).join(' & ')}</b></span>)}
       <small>{m.status}</small>
@@ -76,8 +77,9 @@ export function MatchFacts() {
   return (
     <Card icon={Info} title="Match details" className="facts" action={<More href={link(route, { page: 'players' })}>Squads</More>}>
       <dl>
-        <div><dt>Toss</dt><dd>{match.toss ? tossText(match.toss) : `Due at ${clock(match.tossAt!)}`}</dd></div>
-        {match.teams.map((t) => <div key={t.short}><dt>{t.short} captain</dt><dd>{t.captain}</dd></div>)}
+        <div><dt>Toss</dt><dd>{match.toss ? tossText(match.toss) : match.tossAt ? `Due at ${clock(match.tossAt)}` : 'Not given yet'}</dd></div>
+        {match.real?.series && <div><dt>Series</dt><dd>{match.real.series}</dd></div>}
+        {match.teams.filter((t) => t.captain).map((t) => <div key={t.short}><dt>{t.short} captain</dt><dd>{t.captain}</dd></div>)}
         <div><dt>Players</dt><dd>{squads.reduce((n, s) => n + s.players.length, 0)} across both squads</dd></div>
         {match.startsAt && <div><dt>Start</dt><dd>{dayClock(match.startsAt)}</dd></div>}
       </dl>
@@ -123,8 +125,8 @@ export function MiniScorecard() {
   const { cards, last, match, route } = useApp();
   const card = cards.at(-1);
   if (!card || !last) return <Card icon={BatIcon} title="Scorecard"><Empty icon={Clock}>{match.startsAt ? `The scorecard opens at ${clock(match.startsAt)}.` : 'The scorecard opens with the first ball.'}</Empty></Card>;
-  const people = [last.batter, last.nonStriker].map((n) => card.batting.find((b) => b.name === n)!);
-  const bowler = card.bowling.find((b) => b.name === last.bowler)!;
+  const people = match.real ? card.batting.filter((b) => !b.out).slice(-2) : [last.batter, last.nonStriker].map((n) => card.batting.find((b) => b.name === n)!);
+  const bowler = card.bowling.find((b) => b.name === last.bowler) ?? card.bowling.at(-1);
   const { partnership: p } = card;
   const kit = KIT[side(match, card.team)];
   return (
@@ -133,7 +135,7 @@ export function MiniScorecard() {
         <thead><tr><th scope="col">Batter</th><th scope="col">R</th><th scope="col">B</th><th scope="col">4s</th><th scope="col">6s</th><th scope="col">SR</th></tr></thead>
         <tbody>{people.map((b) => <tr key={b.name}><th scope="row"><span><Avatar name={b.name} colour={kit} size={30} />{b.name}{b.name === last.batter && !b.out && <i className="star" title="Faced the last ball">*</i>}{b.out && <em className="red">out</em>}</span></th><td className="r">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.strikeRate.toFixed(2)}</td></tr>)}</tbody>
         <thead><tr><th scope="col">Bowler</th><th scope="col">O</th><th scope="col">M</th><th scope="col">R</th><th scope="col">W</th><th scope="col">Econ</th></tr></thead>
-        <tbody><tr><th scope="row"><span><Avatar name={bowler.name} colour={KIT[side(match, card.bowlingTeam)]} size={30} />{bowler.name}</span></th><td className="r">{bowler.overs}</td><td>{bowler.maidens}</td><td>{bowler.runs}</td><td className="r">{bowler.wickets}</td><td>{bowler.economy.toFixed(2)}</td></tr></tbody>
+        <tbody>{bowler && <tr><th scope="row"><span><Avatar name={bowler.name} colour={KIT[side(match, card.bowlingTeam)]} size={30} />{bowler.name}</span></th><td className="r">{bowler.overs}</td><td>{bowler.maidens}</td><td>{bowler.runs}</td><td className="r">{bowler.wickets}</td><td>{bowler.economy.toFixed(2)}</td></tr>}</tbody>
       </table>
       <p className="stand"><Users aria-hidden />Partnership <strong>{p.runs}</strong> ({p.balls})</p>
       <Tools />
@@ -153,10 +155,10 @@ export function BallRow({ ball: b }: { ball: Ball }) {
 }
 
 export function CatchUp() {
-  const { balls } = useApp();
+  const { balls, match } = useApp();
   const [lines, setLines] = useState<string[] | null>(null);
   if (!balls.length) return null;
-  return <><button className="more" onClick={() => setLines(catchUp(balls))}><FastForward aria-hidden />Catch me up</button>
+  return <><button className="more" onClick={() => setLines(catchUp(balls, 3, oversOf(match)))}><FastForward aria-hidden />Catch me up</button>
     {lines && <Modal title="Catch me up" onClose={() => setLines(null)}><div className="recap">{lines.map((l) => <p key={l}>{l}</p>)}</div></Modal>}</>;
 }
 
@@ -220,7 +222,7 @@ export function PredictCard({ rules }: { rules?: boolean }) {
   const [error, setError] = useState('');
   const left = useCountdown(last, balls);
   const closed = past || match.status === 'completed';
-  const next = closed ? null : last ? nextOverAfter(last) : match.nextOver;
+  const next = closed || match.real ? null : last ? nextOverAfter(last) : match.nextOver;
   const key = next && `${next.game}.${next.innings}.${next.over}`;
   useEffect(() => { setError(''); setPick(null); }, [key]);
   const placed = next && mine.find((p) => p.game === next.game && p.innings === next.innings && p.over === next.over);
@@ -234,7 +236,7 @@ export function PredictCard({ rules }: { rules?: boolean }) {
   }
   return (
     <Card icon={Target} title="Predict the next over" className="predict" action={next && left !== null && <span className="timer" title="An estimate"><Timer aria-hidden />{`${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}</span>}>
-      {!next ? <p className="hint">{closed ? 'This match is over. Pick a live or upcoming match to predict.' : 'That was the last over to predict. It opens again with the next match.'}</p> : <>
+      {match.real ? <><p className="hint">{match.real.predictionsClosed}</p><a className="primary wide" href="#demo-predict">Predict the simulated match</a></> : !next ? <p className="hint">{closed ? 'This match is over. Pick a live or upcoming match to predict.' : 'That was the last over to predict. It opens again with the next match.'}</p> : <>
         <p className="ask-line">How many runs in <b>over {next.over}</b>?{!last && match.startsAt && ` Locks at ${clock(match.startsAt)}.`}</p>
         <div className="buckets" role="group" aria-label={`Runs in over ${next.over}`}>{BUCKETS.map((b) => <button key={b} disabled={!!placed || busy || !live} aria-pressed={(placed?.bucket ?? pick) === b} onClick={() => { setPick(b); setError(''); }}><strong>{b.replace('-', '–')}</strong>runs</button>)}</div>
         <button className="primary wide" disabled={!!placed || busy || !live} onClick={lock}>{placed ? `Locked in: ${placed.bucket.replace('-', '–')} runs` : 'Lock prediction'}<Lock aria-hidden /></button>
@@ -246,12 +248,12 @@ export function PredictCard({ rules }: { rules?: boolean }) {
 }
 
 export function MyPredictions() {
-  const { user, askLogin } = useApp();
+  const { user, askLogin, match } = useApp();
   const { mine } = usePredictions();
   return (
     <Card icon={Past} title="Your predictions">
       {!user ? <Empty icon={Lock} action={<button className="soft" onClick={askLogin}>{import.meta.env.VITE_DEMO ? 'Join to see your picks' : 'Log in to see your picks'}</button>}>{import.meta.env.VITE_DEMO ? 'Pick a name to start predicting.' : 'Your picks and points are kept with your account.'}</Empty>
-        : !mine.length ? <Empty icon={Target}>No picks in this match yet. The next over is open.</Empty>
+        : !mine.length ? <Empty icon={Target}>{match.real ? 'Predictions are closed on real matches, so there are no picks here.' : 'No picks in this match yet. The next over is open.'}</Empty>
         : <table className="data"><thead><tr><th scope="col">Over</th><th scope="col">Pick</th><th scope="col">Runs</th><th scope="col">Points</th></tr></thead>
             <tbody>{mine.slice(0, 12).map((p) => <tr key={`${p.game}.${p.innings}.${p.over}`}><th scope="row">Over {p.over}, innings {p.innings}</th><td>{p.bucket.replace('-', '–')}</td><td>{p.overRuns ?? '–'}</td><td className="r">{p.void ? 'Not bowled' : p.points === null ? 'Waiting' : `+${p.points}`}</td></tr>)}</tbody></table>}
     </Card>
@@ -259,10 +261,11 @@ export function MyPredictions() {
 }
 
 export function Leaderboard({ full }: { full?: boolean }) {
-  const { state: { leaderboard: rows }, user, route } = useApp();
+  const { state: { leaderboard: rows }, user, route, match } = useApp();
   return (
     <Card icon={Trophy} title="Leaderboard" className="board" action={!full && <More href={link(route, { page: 'board' })}>View all</More>}>
       {rows === null ? <div className="wait" aria-label="Loading leaderboard" />
+        : !rows.length && match.real ? <Empty icon={Trophy} action={<More href="#demo-board">See the simulated match's board</More>}>Predictions are closed on real matches, so there are no points to rank.</Empty>
         : !rows.length ? <Empty icon={Trophy} action={<More href={link(route, { page: 'predict' })}>Make a prediction</More>}>The first prediction sets the rankings.</Empty>
         : <ol>{rows.slice(0, full ? 50 : 5).map((r) => <li key={r.userId} className={r.userId === user?.id ? 'me' : ''}><span className="rank">{r.rank}</span><span className="face" aria-hidden="true">{r.name[0].toUpperCase()}</span><span><b>{r.name}{r.userId === user?.id && ' (you)'}</b><small>{r.exact}/{r.played} correct</small></span><strong>{r.points} pts</strong></li>)}</ol>}
     </Card>

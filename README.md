@@ -36,6 +36,7 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 | Extra | Reactions, ball replay, batter v bowler matchups, dark and light themes | Done, tested |
 | Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key; tested, and checked on the live site with real AI |
 | Extra | Listen to commentary | Built, still to be tested on real devices |
+| Extra | Real T20s and ODIs from Cricbuzz Cricket (RapidAPI): ball by ball, analytics, players, feed, replay, chat, Ask | Built and tested with saved and stand-in answers. Needs `RAPIDAPI_KEY`; not yet run against a live match. The free plan updates about every 15 to 20 minutes, so it is not real time. Predictions are closed on real matches |
 | Extra | Real live scores from CricketData.org | Done, tested, and checked with a real key on finished matches. Still to be checked during a match in progress. The site opens on these; the simulated match has its own menu item |
 
 ## Run it
@@ -66,13 +67,19 @@ To run it as in production: `npm run build`, then `npm start`, then open http://
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the diagram, data model and trade-offs. [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) covers reconnects, keeping the AI honest, and 100,000 fans.
 
-## Real live scores
+## Real matches, ball by ball
+
+Set `RAPIDAPI_KEY` in `.env` (Cricbuzz Cricket on RapidAPI), then run `npm run test:provider` to check it. Real T20s and ODIs then open in the same pages as the simulated match. [RAPIDAPI_INTEGRATION.md](RAPIDAPI_INTEGRATION.md) explains the free plan's limits, the budgets and what differs; [API_ENDPOINT_MAPPING.md](API_ENDPOINT_MAPPING.md) lists every endpoint used or skipped.
+
+If both sources are set, each match is listed once, with the newer score.
+
+## Real live scores from CricketData.org
 
 1. Sign up at https://cricketdata.org and copy your API key.
 2. Put it in `.env` as `CRICKET_API_KEY=...`. On a host, set it as an environment variable. Never commit it.
 3. Restart. The front page lists the real matches: live, upcoming, then the latest results. The simulated match is at `#demo`.
 
-A real match shows the score, status, toss, scorecard and both squads, as far as the service has them. It has no predictions, chat or commentary, because those need every ball and the service does not promise a ball-by-ball feed. The `demo` match stays simulated, as the brief requires.
+A match from this source shows the score, status, toss, scorecard and both squads, as far as the service has them. It has no predictions, chat or commentary, because those need every ball and the service does not promise a ball-by-ball feed. The `demo` match stays simulated, as the brief requires.
 
 The key never leaves the server. Answers are stored and shared, so more fans do not mean more calls. On the free plan (100 calls a day) most calls are kept for the hours when a match is on: about every 4 minutes for a T20 and 8 for a one-day match, and up to 30 minutes apart when nothing is being played. It slows down if the day's calls run low. A paid plan refreshes up to once a minute.
 
@@ -95,7 +102,11 @@ The key never leaves the server. Answers are stored and shared, so more fans do 
 | `POST /api/matches/:id/chat` | logged in | `{text}`. 422 if abusive, 429 after 5 messages in 10 seconds |
 | `POST /api/matches/:id/ask` | anyone | `{question, game?, language?}` gives `{answer, answerable, ...}`. `game` asks about an earlier game; `language` is `en` or `hi` |
 | `POST /api/matches/:id/reactions` | anyone | `{kind}`, sent to everyone watching and not stored. 429 after 20 in 10 seconds |
-| `POST /api/matches/:id/simulate` | admin | `{event?, balls?}`. Bowls extra balls now. 401 without a token, 403 for a fan, 409 if the match is not live |
+| `POST /api/matches/:id/simulate` | admin | `{event?, balls?}`. Bowls extra balls now. 401 without a token, 403 for a fan, 409 if the match is not live or is a real one |
+| `GET /api/admin/provider` | admin | Requests used and left for Cricbuzz. Never the key |
+| `POST /api/matches/:id/load-balls` | admin | Fetches the missing balls of a real match. Uses several requests |
+
+Real matches from Cricbuzz have ids like `c-12345` and use the same `/api/matches/:id` paths and WebSocket. Predictions on them answer 409.
 
 Also used by the website: `GET /api/auth/me`, `GET /api/matches/:id/chat`, `GET /api/matches/:id/predictions/me`, `GET /api/push/key`, `POST` and `DELETE /api/matches/:id/push`.
 
@@ -111,6 +122,7 @@ Overs are numbered from 1 everywhere: the over shown as 12.1 to 12.6 is over 13.
 npm test                                        # unit, AI guardrail and contract tests
 npm run test:live -- https://your-app.example   # 50 clients against a running site
 npm run test:contract -- https://your-app.example  # every endpoint of the brief against a running site
+npm run test:provider                           # the RapidAPI key, with at most 4 requests
 ```
 
 `test:contract` reads the reviewer logins from `.env`, signs up one throwaway fan, waits for a prediction to be scored, and sends one harmless chat message.
@@ -135,6 +147,8 @@ The options below keep one process running all the time instead.
 - **Render:** push to GitHub, choose New > Blueprint and pick the repo. `render.yaml` sets up the service and database and asks for your admin login and AI key. It uses paid plans on purpose: a free service sleeps when idle, and a free database is deleted before 31 January.
 - **Anywhere with Docker:** build the `Dockerfile` and set the variables in `.env.example`.
 - **Two instances with Redis (G1):** `docker compose up --build`, then open http://localhost:8080.
+
+[DEPLOYMENT.md](DEPLOYMENT.md) has the checklist, and [TEST_REPORT.md](TEST_REPORT.md) the latest results.
 
 After deploying, run `npm run test:live` against the live link before you submit it.
 
@@ -162,5 +176,6 @@ How AI was used to build this project. Keep adding a line for each session.
 | 23 Dec 2026 | Claude Code (Anthropic) | Checked the live site with real AI and CricketData.org keys, then fixed discarded AI commentary, Hindi in Latin letters and the score allowance near midnight UTC |
 | 23 Dec 2026 | Claude Code (Anthropic) | Made real scores the front page, fixed innings credited to the wrong team, saved calls for when real matches are on, and added a contract check for the live site |
 | 23 Dec 2026 | Claude Code (Anthropic) | Added Redis pub/sub to the Vercel deployment with Postgres as the fallback, and tested it with two instances while Redis was frozen |
+| 23 Dec 2026 | Claude Code (Anthropic) | Added real matches from Cricbuzz Cricket on RapidAPI to the existing pages, with request budgets, tests on saved answers, and the audit, endpoint, integration, deployment and test documents |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

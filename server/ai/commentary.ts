@@ -11,8 +11,27 @@ import { llmAvailable, llmJson } from './llm.ts';
 
 const last = (name: string) => name.split(' ').slice(1).join(' ') || name;
 
+/** For real balls. The service gives no shot, direction or length, so none is mentioned. */
+function realLine(b: Ball): string {
+  const s = `${b.score.runs}/${b.score.wickets}`;
+  if (b.wicket) {
+    const { kind, player, fielder } = b.wicket;
+    const how = { bowled: `bowled by ${b.bowler}`, caught: fielder === b.bowler ? `caught and bowled by ${b.bowler}` : `caught by ${fielder}, bowler ${b.bowler}`, lbw: `lbw to ${b.bowler}`,
+      'run out': fielder ? `run out by ${fielder}` : 'run out', stumped: `stumped by ${fielder}, bowler ${b.bowler}`, 'hit wicket': `hit wicket, bowler ${b.bowler}`, out: `out, bowler ${b.bowler}` }[kind];
+    return `Out! ${player} is ${how}. ${b.battingTeam} ${s}.`;
+  }
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  if (b.extraType === 'wide') return b.extras > 1 ? `${b.extras} wides from ${b.bowler}.` : `Wide from ${b.bowler}.`;
+  if (b.extraType === 'noball') return `No-ball from ${b.bowler}${b.batRuns ? `, and ${b.batter} takes ${b.batRuns} off it` : ''}.`;
+  if (b.extraType) return `${plural(b.extras, b.extraType === 'bye' ? 'bye' : 'leg bye')} to ${b.battingTeam}.`;
+  if (b.batRuns === 6) return `Six! ${b.batter} hits ${b.bowler} over the rope. ${s}.`;
+  if (b.batRuns === 4) return `Four! ${b.batter} finds the boundary off ${b.bowler}. ${s}.`;
+  return b.batRuns ? `${b.bowler} to ${b.batter}, ${plural(b.batRuns, 'run')}.` : `${b.bowler} to ${b.batter}, no run.`;
+}
+
 /** Rule-based line, used when the LLM is off, too slow, or wrote something the guard rejected. */
 export function dataLine(b: Ball): string {
+  if (!b.length) return realLine(b);
   const v = (options: string[]) => options[b.seq % options.length];
   const bat = last(b.batter);
   const bowl = last(b.bowler);
@@ -26,6 +45,8 @@ export function dataLine(b: Ball): string {
       lbw: `trapped in front by a ${b.length} ball`,
       'run out': `${f} beats ${bat} with the throw`,
       stumped: `${f} whips the bails off with ${bat} out of the crease`,
+      'hit wicket': `${bat} hits the stumps`,
+      out: `${bat} has to go`,
     }[b.wicket.kind];
     return `${free}Out! ${bat} goes ${b.wicket.kind}: ${how}. ${b.score.runs}/${b.score.wickets}.`;
   }
@@ -45,7 +66,7 @@ export function dataLine(b: Ball): string {
 
 const SYSTEM = `You are a sharp, warm cricket commentator for an Indian audience. For each ball in the JSON array write ONE line, 8 to 22 words.
 Use only facts in that ball's object. Never mention career records, crowd size, speed, weather, history, or any number that is not in the object.
-Name only the players in the object. Vary your openings. No hashtags or emoji.
+Name only the players in the object. If the object has no shot, region or length, do not describe any. Vary your openings. No hashtags or emoji.
 Give each line the id of its ball in the "id" field, and never inside the text.
 Reply with JSON only: {"lines":[{"id":<id>,"text":"<line>"}]}`;
 

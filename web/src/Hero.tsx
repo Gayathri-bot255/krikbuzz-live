@@ -6,7 +6,7 @@ import type { Reaction } from '../../shared/types.ts';
 import { ApiError, api } from './api.ts';
 import { Crest } from './art/crests.tsx';
 import stadium from './art/stadium.webp';
-import { city, matchName, useApp } from './ctx.ts';
+import { city, matchName, oversOf, useApp } from './ctx.ts';
 import { clock, startsIn, tossText, useNow } from './format.ts';
 import { BallDisc, BatIcon, describe } from './parts.tsx';
 
@@ -35,9 +35,10 @@ export function Hero() {
 
   const upcoming = match.status === 'upcoming';
   const need = card?.target ? Math.max(card.target - card.runs, 0) : 0;
-  const left = card ? 120 - card.legalBalls : 120;
+  const all = oversOf(match) * 6;
+  const left = match.real?.ballsLeft ?? (card ? all - card.legalBalls : all);
   const freeHit = !!last && !last.inningsEnd && (last.extraType === 'noball' || (last.freeHit && !last.legal));
-  const situation = upcoming ? `${startsIn(match.startsAt!, now)}. ${match.toss ? `${tossText(match.toss)}.` : `Toss at ${clock(match.tossAt!)}.`}`
+  const situation = match.real ? match.real.status || (upcoming && match.startsAt ? startsIn(match.startsAt, now) : 'Waiting for the score') : upcoming ? `${startsIn(match.startsAt!, now)}. ${match.toss ? `${tossText(match.toss)}.` : `Toss at ${clock(match.tossAt!)}.`}`
     : !last ? 'The first ball is about to be bowled'
     : last.gameEnd ? last.result!
     : last.inningsEnd ? `${last.bowlingTeam} need ${last.score.runs + 1} to win`
@@ -55,7 +56,7 @@ export function Hero() {
   return (
     <section className="hero" aria-label="Score">
       <div className="scene" style={{ backgroundImage: `url(${stadium})` }}>
-        <p className="meta"><span className={`chip ${past ? 'done' : match.status}`}>{past || match.status === 'completed' ? 'Result' : upcoming ? 'Upcoming' : 'Live'}</span><span>T20</span><span>{matchName(match)}</span><span className="venue"><MapPin aria-hidden />{match.venue}</span></p>
+        <p className="meta"><span className={`chip ${past ? 'done' : match.status}`}>{past || match.status === 'completed' ? 'Result' : upcoming ? 'Upcoming' : 'Live'}</span><span>{match.format}</span><span>{matchName(match)}</span><span className="venue"><MapPin aria-hidden />{match.venue}</span></p>
         <button className="share" aria-label="Share this match" onClick={share}><Share2 aria-hidden /></button>
         <div className="face-off">
           {match.teams.map((t, i) => {
@@ -64,7 +65,7 @@ export function Hero() {
             return (
               <div key={t.short} className={`team ${i ? 'right' : 'left'}`}>
                 <Crest short={t.short} size={104} />
-                <div><h2>{t.name}</h2>{c ? <p className={on && bump ? 'bump' : ''}><strong>{c.runs}/{c.wickets}</strong> <span>({c.overs})</span></p> : <p className="yet">{upcoming ? clock(match.startsAt!) : 'Yet to bat'}</p>}</div>
+                <div><h2>{t.name}</h2>{c ? <p className={on && bump ? 'bump' : ''}><strong>{c.runs}/{c.wickets}</strong> <span>({c.overs})</span></p> : <p className="yet">{upcoming && match.startsAt ? clock(match.startsAt) : 'Yet to bat'}</p>}</div>
               </div>
             );
           })}
@@ -76,7 +77,7 @@ export function Hero() {
         <div className="strip">
           <dl>
             <div><dt>CRR</dt><dd>{card.runRate.toFixed(2)}</dd></div>
-            {card.target ? <>{!last.gameEnd && <div><dt>RRR</dt><dd>{runRate(need, left).toFixed(2)}</dd></div>}<div><dt>Target</dt><dd>{card.target}</dd></div></> : projected(card) !== null && !last.inningsEnd && <div><dt>Projected</dt><dd>{projected(card)}</dd></div>}
+            {card.target ? <>{!last.gameEnd && <div><dt>RRR</dt><dd>{runRate(need, left).toFixed(2)}</dd></div>}<div><dt>Target</dt><dd>{card.target}</dd></div></> : projected(card, oversOf(match)) !== null && !last.inningsEnd && <div><dt>Projected</dt><dd>{projected(card, oversOf(match))}</dd></div>}
           </dl>
           <div className="recent-balls"><span>Last 6 balls</span><ol>{balls.filter((b) => b.innings === last.innings).slice(-6).map((b) => <li key={b.seq} aria-label={describe(b)}><BallDisc ball={b} /></li>)}</ol></div>
           {!past && match.status === 'live' && <Reactions />}

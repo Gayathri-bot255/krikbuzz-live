@@ -52,6 +52,8 @@ ALTER TABLE matches ADD COLUMN IF NOT EXISTS starts_at timestamptz;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS ended_at timestamptz;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS toss_winner text REFERENCES teams(short);
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS toss_decision text CHECK (toss_decision IN ('bat','bowl'));
+-- 'sim' matches are bowled by the simulator. It must never touch the others.
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'sim' CHECK (source IN ('sim','cricbuzz'));
 CREATE TABLE IF NOT EXISTS match_squads (
   match_id text NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
   team text NOT NULL,
@@ -97,6 +99,9 @@ CREATE TABLE IF NOT EXISTS balls (
   bowled_at timestamptz NOT NULL,
   PRIMARY KEY (match_id, seq)
 );
+-- The score service's own identity for a delivery, so the same one is never stored twice.
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS source_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS balls_by_source ON balls (match_id, source_id) WHERE source_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS balls_by_game ON balls (match_id, game, seq);
 CREATE TABLE IF NOT EXISTS predictions (
   match_id text NOT NULL REFERENCES matches(id),

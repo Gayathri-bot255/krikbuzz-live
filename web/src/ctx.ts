@@ -34,4 +34,6 @@ export const short = (m: MatchInfo, team: string) => m.teams.find((t) => t.name 
 /** "Mumbai Mavericks" -> "Mumbai". */
 export const city = (team: string) => team.split(' ')[0];
 export const KIT = { a: '#1c62b5', b: '#d4581c' };
-export const matchName = (m: { id: string; game: number }) => (m.id === 'demo' ? `Match ${String(m.game).padStart(2, '0')}` : `Fixture ${m.id.slice(2).padStart(2, '0')}`);
+/** Overs a side may bat. */
+export const oversOf = (m: MatchInfo) => m.real?.overs ?? 20;
+export const matchName = (m: { id: string; game: number }) => (m.id.startsWith('c-') ? 'Real match' : m.id === 'demo' ? `Match ${String(m.game).padStart(2, '0')}` : `Fixture ${m.id.slice(2).padStart(2, '0')}`);

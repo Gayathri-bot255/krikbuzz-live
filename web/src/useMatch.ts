@@ -64,6 +64,8 @@ function reduce(s: MatchState, a: Action): MatchState {
         case 'chat': return { ...s, chat: [...(s.chat ?? []).filter((c) => c.id !== m.message.id), m.message].slice(-100) };
         case 'summary': return { ...s, summaries: [m.summary, ...s.summaries.filter((x) => x.game !== m.summary.game || x.innings !== m.summary.innings)].slice(0, 2) };
         case 'match': return { ...s, match: m.match };
+        // Real matches: the score service changed or withdrew a ball.
+        case 'correction': return { ...s, balls: m.ball ? s.balls.map((b) => (b.seq === m.seq ? m.ball! : b)) : s.balls.filter((b) => b.seq !== m.seq) };
         case 'over_result': return { ...s, overResult: m };
         case 'reaction': return { ...s, reactions: [...s.reactions.slice(-11), { id: ++reactionId, kind: m.kind }] };
         case 'presence': return { ...s, fans: m.fans };
@@ -157,6 +159,8 @@ export function useMatch(matchId: string | null) {
         } else {
           // The toss also names the playing elevens.
           if (m.type === 'match' && m.match.toss && !latest.current.match?.toss) api(`/matches/${matchId}`).then((r) => dispatch({ do: 'extras', squads: r.squads }), () => {});
+          // A real match whose balls were numbered again, because older ones were added.
+          if (m.type === 'match' && m.match.real && m.match.gameStartSeq !== latest.current.match?.gameStartSeq) return void load().catch(() => {});
           dispatch({ do: 'message', m });
         }
       };

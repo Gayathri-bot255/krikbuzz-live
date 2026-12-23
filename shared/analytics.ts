@@ -4,7 +4,8 @@ import type { InningsCard } from './cricket.ts';
 import { runRate } from './cricket.ts';
 import type { Ball } from './types.ts';
 
-export interface Phase { name: string; overs: string; runs: number; wickets: number; legalBalls: number; runRate: number; boundaries: number; dots: number }
+/** `known` is false when some of the phase's balls are not stored, which can happen in real matches. */
+export interface Phase { name: string; overs: string; runs: number; wickets: number; legalBalls: number; runRate: number; boundaries: number; dots: number; known: boolean }
 export interface OverPoint { over: number; runs: number; wickets: number; total: number; rate: number; bowler: string; balls: number }
 export interface Analysis {
   innings: 1 | 2;
@@ -20,37 +21,41 @@ export interface Analysis {
   phases: Phase[];
   overs: OverPoint[];
   outcomes: { label: string; count: number }[];
+  /** Every ball of the innings is stored. Always true for simulated matches. */
+  complete: boolean;
+  /** Legal balls bowled, stored or not. */
+  bowled: number;
 }
 
-const PHASES = [['Powerplay', 1, 6], ['Middle', 7, 15], ['Death', 16, 20]] as const;
+const phases = (overs: number) => (overs > 20 ? [['Powerplay', 1, 10], ['Middle', 11, 40], ['Death', 41, overs]] as const : [['Powerplay', 1, 6], ['Middle', 7, 15], ['Death', 16, 20]] as const);
 /** A dot is a legal ball that adds nothing to the total. */
 const isDot = (b: Ball) => b.legal && b.runs === 0;
 
-export function analyse(balls: Ball[], card: InningsCard): Analysis {
+/** Totals, fours and sixes come from the scorecard, so they hold even when some balls are not stored. */
+export function analyse(balls: Ball[], card: InningsCard, overs = 20): Analysis {
   const list = balls.filter((b) => b.innings === card.innings);
   const count = (f: (b: Ball) => boolean) => list.filter(f).length;
-  const fours = count((b) => b.batRuns === 4);
-  const sixes = count((b) => b.batRuns === 6);
+  const fours = card.batting.reduce((n, b) => n + b.fours, 0);
+  const sixes = card.batting.reduce((n, b) => n + b.sixes, 0);
   const dots = count(isDot);
   const boundaryRuns = fours * 4 + sixes * 6;
   const extras = card.extras.total;
-  let total = 0;
-  let legal = 0;
+  const stored = count((b) => b.legal);
   return {
-    innings: card.innings, team: card.team, dots, dotShare: card.legalBalls ? Math.round((dots * 100) / card.legalBalls) : 0,
+    innings: card.innings, team: card.team, dots, dotShare: stored ? Math.round((dots * 100) / stored) : 0, complete: stored === card.legalBalls, bowled: card.legalBalls,
     fours, sixes, boundaryRuns, extras, runningRuns: card.runs - boundaryRuns - extras, total: card.runs,
-    phases: PHASES.map(([name, from, to]) => {
+    phases: phases(overs).map(([name, from, to]) => {
       const part = list.filter((b) => b.over >= from && b.over <= to);
       const runs = part.reduce((n, b) => n + b.runs, 0);
       const legalBalls = part.filter((b) => b.legal).length;
-      return { name, overs: `${from} to ${to}`, runs, wickets: part.filter((b) => b.wicket).length, legalBalls, runRate: runRate(runs, legalBalls),
+      return { known: legalBalls === Math.min(Math.max(card.legalBalls - (from - 1) * 6, 0), (to - from + 1) * 6), name, overs: `${from} to ${to}`, runs, wickets: part.filter((b) => b.wicket).length, legalBalls, runRate: runRate(runs, legalBalls),
         boundaries: part.filter((b) => b.batRuns >= 4).length, dots: part.filter(isDot).length };
     }),
-    overs: card.overLines.map((o) => {
-      const bowled = list.filter((b) => b.over === o.over && b.legal).length;
-      total += o.runs;
-      legal += bowled;
-      return { over: o.over, runs: o.runs, wickets: o.wickets, bowler: o.bowler, balls: bowled, total, rate: runRate(total, legal) };
+    overs: card.overLines.flatMap((o) => {
+      const bowled = list.filter((b) => b.over === o.over);
+      if (!bowled.length) return [];
+      const { runs, legalBalls } = bowled.at(-1)!.score;
+      return { over: o.over, runs: o.runs, wickets: o.wickets, bowler: o.bowler, balls: bowled.filter((b) => b.legal).length, total: runs, rate: runRate(runs, legalBalls) };
     }),
     outcomes: [
       { label: 'Dot', count: dots }, { label: '1 run', count: count((b) => b.runs === 1 && !b.wicket) }, { label: '2 or 3', count: count((b) => b.runs === 2 || b.runs === 3) },
@@ -60,7 +65,7 @@ export function analyse(balls: Ball[], card: InningsCard): Analysis {
 }
 
 /** What the total will be if the side keeps scoring at its present rate. */
-export const projected = (card: InningsCard) => (card.legalBalls >= 6 ? Math.round(card.runs + (card.runRate * (120 - card.legalBalls)) / 6) : null);
+export const projected = (card: InningsCard, overs = 20) => (card.legalBalls >= 6 ? Math.round(card.runs + (card.runRate * (overs * 6 - card.legalBalls)) / 6) : null);
 
 /** Runs still to come, from the fitted table, straight-lined between whole overs. */
 function toCome(ballsLeft: number, down: number): { mean: number; variance: number } {
@@ -95,7 +100,7 @@ export function winChance(last: Ball): number {
 }
 
 /** The last few overs in a sentence or two, for a fan who looked away. */
-export function catchUp(balls: Ball[], overs = 3): string[] {
+export function catchUp(balls: Ball[], overs = 3, limit = 20): string[] {
   const last = balls.at(-1);
   if (!last) return [];
   const part = balls.filter((b) => b.innings === last.innings && b.over > last.over - overs);
@@ -112,6 +117,6 @@ export function catchUp(balls: Ball[], overs = 3): string[] {
   }
   const { score } = last;
   lines.push(last.gameEnd ? `${last.result}.` : score.target && !last.inningsEnd
-    ? `They are ${score.runs}/${score.wickets} and need ${score.target - score.runs} from ${120 - score.legalBalls} balls.` : `They are ${score.runs}/${score.wickets} after ${score.overs} overs.`);
+    ? `They are ${score.runs}/${score.wickets} and need ${score.target - score.runs} from ${limit * 6 - score.legalBalls} balls.` : `They are ${score.runs}/${score.wickets} after ${score.overs} overs.`);
   return lines;
 }

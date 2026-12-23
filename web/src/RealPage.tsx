@@ -7,7 +7,7 @@ import stadium from './art/stadium.webp';
 import { ago, clock, startsIn, tossText, useNow } from './format.ts';
 import { BatIcon, Card, Seg } from './parts.tsx';
 
-/** A real match from the score service. With no ball-by-ball feed there is nothing honest to predict or comment on. */
+/** A real match with a scorecard only. With no ball-by-ball feed there is nothing honest to predict or comment on. */
 export function RealPage({ id }: { id: string }) {
   const [d, setD] = useState<RealDetail | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -34,7 +34,7 @@ export function RealPage({ id }: { id: string }) {
         </div>
         <div className="strip"><p>{toss ? tossText(toss) : m.state === 'upcoming' ? 'The toss has not been held' : 'The score service gives no toss for this match'}</p></div>
       </section>
-      <p className="notice">Score from CricketData.org{d.updatedAt && `, updated ${ago(d.updatedAt, now)}`}. Predictions, chat and commentary run on the simulated matches. <a href="#home">All real matches</a></p>
+      <p className="notice">Score from {m.source ?? 'CricketData.org'}{d.updatedAt && `, updated ${ago(d.updatedAt, now)}`}. Predictions, chat and commentary run on the simulated matches. <a href="#home">All real matches</a></p>
       <div className="two"><div className="col">
         <Card icon={BatIcon} title="Scorecard" flush action={innings.length > 1 && card ? <Seg label="Innings" value={card.title} options={innings.map((i) => [i.title, i.title] as const)} onChange={setPick} /> : undefined}>
           {!card ? <p className="hint pad">{m.state === 'upcoming' ? 'The scorecard opens when play starts.' : 'The score service has no scorecard for this match.'}</p> : <div className="scroll"><table className="data"><thead><tr><th scope="col">Batter</th><th scope="col">R</th><th scope="col">B</th><th scope="col">4s</th><th scope="col">6s</th></tr></thead><tbody>{card.batting.map((b) => <tr key={b.name}><th scope="row">{b.name}<small>{b.out}</small></th><td className="r">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td></tr>)}</tbody></table>

@@ -1,7 +1,7 @@
 /** One line of Hindi for a ball, written from the ball's own data. Names stay in Latin letters. */
 import type { Ball } from './types.ts';
 
-const OUT = { bowled: 'क्लीन बोल्ड', caught: 'कैच आउट', lbw: 'एलबीडब्ल्यू आउट', 'run out': 'रन आउट', stumped: 'स्टंप आउट' };
+const OUT = { bowled: 'क्लीन बोल्ड', caught: 'कैच आउट', lbw: 'एलबीडब्ल्यू आउट', 'run out': 'रन आउट', stumped: 'स्टंप आउट', 'hit wicket': 'हिट विकेट', out: 'आउट' };
 
 export function hindiLine(b: Ball): string {
   const pick = (o: string[]) => o[b.seq % o.length];

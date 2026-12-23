@@ -15,7 +15,7 @@ export function HomePage({ real, failed }: { real: RealList | null; failed: bool
       : real?.error ?? (real && !all.length ? 'The score service lists no matches right now.' : null);
   return (
     <div className="page">
-      <div className="home-head"><h1>Real cricket scores</h1>{real?.updatedAt && <p className="hint">From CricketData.org, updated {ago(real.updatedAt, now)}</p>}</div>
+      <div className="home-head"><h1>Real cricket scores</h1>{real?.updatedAt && <p className="hint">From {[...new Set(all.map((m) => m.source ?? 'CricketData.org'))].sort().join(' and ') || 'CricketData.org'}, updated {ago(real.updatedAt, now)}</p>}</div>
       {problem && <p className="notice" role="status">{problem}</p>}
       {!real && !failed && <div className="card wait hero-wait" aria-busy="true" aria-label="Loading the scores" />}
       {!!all.length && !all.some((m) => m.state === 'live') && <p className="notice">No real match is being played right now. Live ones appear here first when they start.</p>}

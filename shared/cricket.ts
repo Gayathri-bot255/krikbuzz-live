@@ -59,7 +59,9 @@ function dismissalText(b: Ball): string {
     case 'lbw': return `lbw b ${b.bowler}`;
     case 'caught': return w.fielder === b.bowler ? `c & b ${b.bowler}` : `c ${w.fielder} b ${b.bowler}`;
     case 'stumped': return `st ${w.fielder} b ${b.bowler}`;
-    case 'run out': return `run out (${w.fielder})`;
+    case 'run out': return w.fielder ? `run out (${w.fielder})` : 'run out';
+    case 'hit wicket': return `hit wicket b ${b.bowler}`;
+    case 'out': return 'out';
   }
 }
 
@@ -84,7 +86,7 @@ export function scorecard(balls: Ball[]): InningsCard[] {
     };
     for (const b of list) {
       const bat = batter(b.batter);
-      batter(b.nonStriker);
+      if (b.nonStriker) batter(b.nonStriker); // real feeds name only the batter on strike
       card.runs += b.runs;
       if (b.legal) card.legalBalls++;
       if (b.extraType) { card.extras[b.extraType] += b.extras; card.extras.total += b.extras; }

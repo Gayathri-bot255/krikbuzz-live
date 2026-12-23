@@ -138,7 +138,7 @@ export function nextBall(prev: SimState, sides: Sides, rng: () => number = Math.
     case 'legbye': extraType = 'legbye'; extras = pick(rng, [1, 1, 1, 2]); break;
     case 'wicket': {
       // A batter can only be run out off a free hit.
-      const kind: WicketKind = freeHit ? 'run out' : weighted<WicketKind>(rng, { caught: 58, bowled: 20, lbw: 11, 'run out': 7, stumped: 4 });
+      const kind: WicketKind = freeHit ? 'run out' : weighted<Exclude<WicketKind, 'hit wicket' | 'out'>>(rng, { caught: 58, bowled: 20, lbw: 11, 'run out': 7, stumped: 4 });
       const keeper = bowlSide.players[1].name;
       const fielder = kind === 'stumped' ? keeper : kind === 'bowled' || kind === 'lbw' ? null : pick(rng, bowlSide.players).name;
       wicket = { kind, player: batter.name, fielder };

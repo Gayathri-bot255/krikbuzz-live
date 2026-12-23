@@ -17,6 +17,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** Everything an answer may draw on. */
 export interface MatchData { match: MatchInfo; squads: TeamSquad[]; balls: Ball[]; previous: GameResult | null }
+
+/** Real matches may not have every ball stored. An answer that needs a missing one says so. */
+const unstored = (card: InningsCard, over: number) => over >= 1 && (over - 1) * 6 < card.legalBalls && !card.overLines.some((l) => l.over === over);
 const roster = (d: Pick<MatchData, 'squads'>) => d.squads.flatMap((s) => s.players.map((p) => p.name));
 
 interface Ctx extends MatchData { cards: InningsCard[]; card: InningsCard; last: Ball }
@@ -27,19 +30,21 @@ const best = <T>(list: T[], cmp: (a: T, b: T) => number) => [...list].sort(cmp);
 export const TOOLS: Record<string, Tool> = {
   toss: { about: 'who won the toss and what they chose', beforePlay: true, run: ({ match }) =>
     match.toss ? `${match.toss.winner} won the toss and chose to ${match.toss.decision} first.` : 'The toss has not happened yet.' },
-  captains: { about: 'the captains of both teams', beforePlay: true, run: ({ match: { teams: [a, b] } }) => `${a.captain} captains ${a.name}, and ${b.captain} captains ${b.name}.` },
+  captains: { about: 'the captains of both teams', beforePlay: true, run: ({ match: { teams: [a, b] } }) => !a.captain || !b.captain ? 'The captains have not been listed for this match.' : `${a.captain} captains ${a.name}, and ${b.captain} captains ${b.name}.` },
   squad: { about: 'the full squads, playing XIs or who is in a team', beforePlay: true, run: ({ squads }) =>
     squads.map((s) => `${s.team}: ${s.players.filter((p) => p.playing !== false).map((p) => p.name).join(', ')}${s.players.some((p) => p.playing === false) ? `; reserves ${s.players.filter((p) => p.playing === false).map((p) => p.name).join(' and ')}` : ''}.`).join(' ') },
   previous_match: { about: 'the previous (last finished) match: result, scores, top scorer and best bowler', beforePlay: true, run: ({ previous: p }) =>
     p ? `Previous match, ${p.title}: ${p.scores.map((s) => `${s.team} ${s.runs}/${s.wickets} (${s.overs})`).join(', ')}. ${p.result}. ${p.topScorer.name} top scored with ${p.topScorer.runs} off ${p.topScorer.balls}, and ${p.bestBowler.name} took ${p.bestBowler.wickets}/${p.bestBowler.runs}.`
       : 'No earlier match is stored yet.' },
-  powerplay: { about: 'score in the powerplay, overs 1 to 6', run: ({ card }) => {
-    const part = card.overLines.filter((o) => o.over <= 6);
+  powerplay: { about: 'score in the powerplay, the first overs of an innings', run: ({ card, match }) => {
+    const overs = match.real && match.real.overs > 20 ? 10 : 6;
+    const part = card.overLines.filter((o) => o.over <= overs);
+    if (Array.from({ length: overs }, (_, i) => i + 1).some((o) => unstored(card, o))) return `Not every ball of the ${card.team} powerplay is stored, so I can't give its score.`;
     const w = part.reduce((n, o) => n + o.wickets, 0);
-    return `${card.team} ${card.legalBalls >= 36 ? 'made' : 'have'} ${part.reduce((n, o) => n + o.runs, 0)}/${w} in the powerplay${card.legalBalls >= 36 ? '' : ' so far'}.`;
+    return `${card.team} ${card.legalBalls >= overs * 6 ? 'made' : 'have'} ${part.reduce((n, o) => n + o.runs, 0)}/${w} in the powerplay${card.legalBalls >= overs * 6 ? '' : ' so far'}.`;
   } },
   fixture: { about: 'which teams are playing, the venue and start time', beforePlay: true, run: ({ match }) =>
-    `${match.title}, a T20 at ${match.venue}. ${match.status === 'upcoming' ? 'It has not started yet.' : match.status === 'live' ? 'It is live now.' : 'It has finished.'}` },
+    `${match.title}, ${match.real?.overs === 50 ? 'an ODI' : 'a T20'} at ${match.venue}. ${match.status === 'upcoming' ? 'It has not started yet.' : match.status === 'live' ? 'It is live now.' : 'It has finished.'}` },
   score: { about: 'current score, wickets, overs of the innings', run: ({ card }) =>
     `${card.team} are ${card.runs}/${card.wickets} after ${card.overs} overs.` },
   top_scorer: { about: 'who has the most runs', run: ({ cards }, call) => {
@@ -75,15 +80,22 @@ export const TOOLS: Record<string, Tool> = {
     return parts.length ? `${name} ${parts.join(' and ')}.` : `${name} is ${p.captain ? 'the captain and ' : ''}${/^[AEIOU]/.test(p.role) ? 'an' : 'a'} ${p.role.toLowerCase()} for ${side.team}${p.playing === false ? ', and is a reserve for this match' : ', and has not batted or bowled in this match yet'}.`;
   } },
   run_rate: { about: 'current run rate', run: ({ card }) => `${card.team} are scoring at ${card.runRate} runs an over (${card.runs} from ${card.overs} overs).` },
-  chase: { about: 'target, runs needed, balls left, required run rate', run: ({ card, last }) => {
+  chase: { about: 'target, runs needed, balls left, required run rate', run: ({ card, last, match }) => {
     if (!card.target) return `There is no target yet: ${card.team} are batting first and are ${card.runs}/${card.wickets}.`;
     if (last.gameEnd) return `The target was ${card.target}. ${last.result}.`;
     const need = card.target - card.runs;
-    const left = 120 - card.legalBalls;
+    const left = match.real?.ballsLeft ?? (match.real?.overs ?? 20) * 6 - card.legalBalls;
     return `The target is ${card.target}. ${card.team} need ${plural(need, 'run')} from ${plural(left, 'ball')}, a required rate of ${runRate(need, left)}.`;
   } },
-  last_wicket: { about: 'the most recent wicket and how it fell', run: ({ balls }) => {
+  last_wicket: { about: 'the most recent wicket and how it fell', run: ({ balls, cards, match }) => {
     const w = balls.findLast((b) => b.wicket);
+    const f = cards.findLast((c) => c.fallOfWickets.length);
+    // The scorecard may know of a later wicket than the stored balls do.
+    if (match.real && f && f.fallOfWickets.at(-1)!.player !== w?.wicket!.player) {
+      const l = f.fallOfWickets.at(-1)!;
+      return `${l.player} was the last to go, with ${f.team} on ${l.runs}/${l.wicket} after ${l.overs} overs.`;
+    }
+    if (match.real && !w) return cards.at(-1)?.wickets ? 'The balls of the last wicket are not stored.' : 'No wicket has fallen yet.';
     if (!w) return 'No wicket has fallen yet.';
     return `${w.wicket!.player} was the last to go, ${w.wicket!.kind}${w.wicket!.fielder ? ` (${w.wicket!.fielder})` : ''} off ${w.bowler} at ${w.label}, with ${w.battingTeam} on ${w.score.runs}/${w.score.wickets}.`;
   } },
@@ -99,20 +111,23 @@ export const TOOLS: Record<string, Tool> = {
   }).join(' ') },
   extras: { about: 'extras: wides, no-balls, byes, leg byes', run: ({ card: { bowlingTeam, extras: e } }) =>
     `${bowlingTeam} have given away ${plural(e.total, 'extra')}: ${plural(e.wide, 'wide')}, ${plural(e.noball, 'no-ball run')}, ${plural(e.bye, 'bye')} and ${plural(e.legbye, 'leg bye')}.` },
-  at_the_crease: { about: 'who is batting now and who is bowling now', run: ({ card, last }) => {
-    const names = [last.batter, last.nonStriker].filter((n) => !card.batting.find((b) => b.name === n)?.out);
+  at_the_crease: { about: 'who is batting now and who is bowling now', run: ({ card, last, match }) => {
+    if (match.status === 'completed') return 'This match is over, so nobody is batting.';
+    const names = [last.batter, last.nonStriker].filter((n) => { const l = card.batting.find((b) => b.name === n); return l && !l.out; });
     const bats = names.map((n) => { const l = card.batting.find((b) => b.name === n)!; return `${n} (${l.runs} off ${l.balls})`; });
     return `At the crease: ${bats.join(' and ')}${last.wicket ? ', with a new batter on the way in' : ''}. ${last.bowler} bowled the last ball.`;
   } },
   partnership: { about: 'current partnership', run: ({ card }) => `The current partnership is ${plural(card.partnership.runs, 'run')} off ${plural(card.partnership.balls, 'ball')}.` },
   best_over: { about: 'most expensive / highest scoring over', run: ({ cards }) => {
     const [o] = best(cards.flatMap((c) => c.overLines.map((l) => ({ ...l, team: c.team }))), (a, b) => b.runs - a.runs);
-    return `Over ${o.over} of the ${o.team} innings is the biggest so far: ${plural(o.runs, 'run')} off ${o.bowler}.`;
+    if (!o) return 'No complete over is stored for this match.';
+    const partial = cards.some((c) => c.overLines.length < Math.ceil(c.legalBalls / 6));
+    return `Over ${o.over} of the ${o.team} innings is the biggest${partial ? ' of the overs stored' : ' so far'}: ${plural(o.runs, 'run')} off ${o.bowler}.`;
   } },
   over: { about: 'runs in one numbered over (set over)', run: ({ card, cards }, call) => {
     const c = cards.find((x) => x.innings === call.innings) ?? card;
     const o = c.overLines.find((l) => l.over === call.over);
-    return o ? `Over ${o.over}, bowled by ${o.bowler}, went for ${plural(o.runs, 'run')}${o.wickets ? ` with ${plural(o.wickets, 'wicket')}` : ''}.` : `Over ${call.over} of the ${c.team} innings has not been bowled.`;
+    return o ? `Over ${o.over}, bowled by ${o.bowler}, went for ${plural(o.runs, 'run')}${o.wickets ? ` with ${plural(o.wickets, 'wicket')}` : ''}.` : unstored(c, call.over!) ? `The balls of over ${call.over} of the ${c.team} innings are not stored.` : `Over ${call.over} of the ${c.team} innings has not been bowled.`;
   } },
   first_innings: { about: 'first innings total', run: ({ cards: [c], last }) =>
     last.innings === 1 && !last.inningsEnd ? `The first innings is still going: ${c.team} are ${c.runs}/${c.wickets}.` : `${c.team} made ${c.runs}/${c.wickets} in ${c.overs} overs in the first innings.` },
@@ -169,7 +184,7 @@ export function readByRules(question: string, d: Pick<MatchData, 'match' | 'squa
   return hit ? [{ tool: hit[1], innings }] : [];
 }
 
-const system = (players: string[]) => `You route questions about ONE simulated cricket match to data lookups. You never answer the question yourself.
+const system = (players: string[], real: boolean) => `You route questions about ONE ${real ? '' : 'simulated '}cricket match to data lookups. You never answer the question yourself.
 Lookups:
 ${Object.entries(TOOLS).map(([k, t]) => `- ${k}: ${t.about}`).join('\n')}
 Players in this match: ${players.join(', ')}.
@@ -187,14 +202,14 @@ function validCalls(raw: unknown, players: string[]): Call[] | null {
   for (const c of calls.slice(0, 3)) {
     if (!c || !Object.hasOwn(TOOLS, c.tool)) return null;
     if (c.tool === 'player' && !players.includes(c.player)) return null;
-    if (c.tool === 'over' && !(Number.isInteger(c.over) && c.over >= 1 && c.over <= 20)) return null;
+    if (c.tool === 'over' && !(Number.isInteger(c.over) && c.over >= 1 && c.over <= 50)) return null;
     out.push({ tool: c.tool, player: c.player ?? null, over: c.over ?? null, innings: c.innings === 1 || c.innings === 2 ? c.innings : null });
   }
   return out;
 }
 
 export function runCalls(d: MatchData, calls: Call[]): string | null {
-  const cards = scorecard(d.balls);
+  const cards = d.match.real?.cards ?? scorecard(d.balls);
   const ctx: Ctx = { ...d, cards, card: cards[cards.length - 1], last: d.balls[d.balls.length - 1] };
   const parts = [...new Set(calls.map((c) => (d.balls.length || TOOLS[c.tool].beforePlay ? TOOLS[c.tool].run(ctx, c) : 'No ball has been bowled in this match yet.')).filter(Boolean))];
   return parts.length ? parts.join(' ') : null;
@@ -230,7 +245,7 @@ export async function toHindi(answer: string, players: string[]): Promise<string
 
 export async function ask(d: MatchData, question: string): Promise<Answer> {
   const players = roster(d);
-  const routed = validCalls(await llmJson(system(players), `Question: ${JSON.stringify(question)}`, { timeoutMs: 3500, maxTokens: 400 }), players);
+  const routed = validCalls(await llmJson(system(players, !!d.match.real), `Question: ${JSON.stringify(question)}`, { timeoutMs: 3500, maxTokens: 400 }), players);
   const calls = routed ?? readByRules(question, d);
   const answer = runCalls(d, calls);
   const readBy = routed ? 'ai' : 'rules';

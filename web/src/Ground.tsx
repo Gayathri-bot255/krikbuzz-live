@@ -20,7 +20,8 @@ function landing(b: Ball) {
 /** Where this over's balls went. */
 export function Ground({ balls }: { balls: Ball[] }) {
   const last = balls.at(-1);
-  const text = last?.region && last.region !== 'pitch' ? `Last ball went to ${last.region}` : 'Last ball stayed near the pitch';
+  const known = !!last?.length; // real balls come without a direction
+  const text = !known ? 'The score service does not say where the ball went' : last?.region && last.region !== 'pitch' ? `Last ball went to ${last.region}` : 'Last ball stayed near the pitch';
   return (
     <figure className="ground">
       <svg viewBox="-8 -8 216 216" role="img" aria-label={`Map of the ground. ${text}.`}>
@@ -43,7 +44,7 @@ export function Ground({ balls }: { balls: Ball[] }) {
           );
         })}
       </svg>
-      <figcaption>{last?.region && last.region !== 'pitch' ? `Last ball: ${last.region}` : 'This over, ball by ball'}</figcaption>
+      <figcaption>{!known ? 'The score service does not say where balls went' : last?.region && last.region !== 'pitch' ? `Last ball: ${last.region}` : 'This over, ball by ball'}</figcaption>
     </figure>
   );
 }

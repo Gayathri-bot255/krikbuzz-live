@@ -8,7 +8,7 @@ import { DEMO_TEAMS, FIXTURES, TEAMS, eleven } from './teams.ts';
 import { bucketFor, nextOverAfter, oversText, pointsFor, runRate, scorecard } from '../shared/cricket.ts';
 import { BUCKETS, type Ball, type Bucket, type ChatMessage, type GameResult, type PastGame, type Standing, type Toss, type InningsSummary, type LeaderRow, type MatchInfo, type Prediction, type TeamSquad } from '../shared/types.ts';
 
-const rowToBall = (r: any): Ball => ({
+export const rowToBall = (r: any): Ball => ({
   type: 'ball', matchId: r.match_id, seq: r.seq, game: r.game, innings: r.innings, over: r.over_no, ball: r.ball_no,
   label: `${r.over_no - 1}.${r.ball_no}`, legal: r.legal, battingTeam: r.batting_team, bowlingTeam: r.bowling_team,
   batter: r.batter, nonStriker: r.non_striker, bowler: r.bowler,
@@ -23,12 +23,33 @@ const rowToBall = (r: any): Ball => ({
   commentary: r.commentary, commentarySource: r.commentary_source, at: new Date(r.bowled_at).toISOString(),
 });
 
+/** Many balls in one statement. `sourceId` is set on real balls only. */
+export async function insertBalls(sql: Sql, matchId: string, balls: (Ball & { sourceId?: string })[]) {
+  await sql.query(
+    `INSERT INTO balls (match_id, seq, game, innings, over_no, ball_no, legal, batting_team, bowling_team, batter, non_striker, bowler,
+       bat_runs, extras, extra_type, wicket_kind, player_out, fielder, free_hit, shot, region, length,
+       score_runs, score_wickets, score_legal_balls, target, innings_end, game_end, result, commentary, commentary_source, bowled_at, source_id)
+     SELECT $1, * FROM jsonb_to_recordset($2::jsonb) AS x(seq int, game int, innings smallint, over_no smallint, ball_no smallint, legal boolean, batting_team text, bowling_team text,
+       batter text, non_striker text, bowler text, bat_runs smallint, extras smallint, extra_type text, wicket_kind text, player_out text, fielder text, free_hit boolean, shot text, region text, length text,
+       score_runs smallint, score_wickets smallint, score_legal_balls smallint, target smallint, innings_end boolean, game_end boolean, result text, commentary text, commentary_source text, bowled_at timestamptz, source_id text)`,
+    [matchId, JSON.stringify(balls.map((b) => ({
+      seq: b.seq, game: b.game, innings: b.innings, over_no: b.over, ball_no: b.ball, legal: b.legal, batting_team: b.battingTeam, bowling_team: b.bowlingTeam, batter: b.batter, non_striker: b.nonStriker, bowler: b.bowler,
+      bat_runs: b.batRuns, extras: b.extras, extra_type: b.extraType, wicket_kind: b.wicket?.kind ?? null, player_out: b.wicket?.player ?? null, fielder: b.wicket?.fielder ?? null, free_hit: b.freeHit, shot: b.shot, region: b.region, length: b.length,
+      score_runs: b.score.runs, score_wickets: b.score.wickets, score_legal_balls: b.score.legalBalls, target: b.score.target, innings_end: b.inningsEnd, game_end: b.gameEnd, result: b.result, commentary: b.commentary, commentary_source: b.commentarySource, bowled_at: b.at, source_id: b.sourceId ?? null,
+    })))]);
+}
+
+/** Real balls arrive minutes late, so an over can be finished before this server hears it began. No fair lock is possible. */
+export const PREDICTIONS_CLOSED = 'Real scores arrive minutes late, so an over may already be bowled before its predictions could be locked. Predictions run on the simulated match, where the lock is exact.';
+
 export interface Bowled {
   ball: Ball;
   overDone: Step['overDone'];
   /** The toss of the game this ball belongs to. */
   toss: Toss | null;
 }
+
+export const isRealId = (id: string) => id.startsWith('c-');
 
 const MINUTE = 60_000;
 /** Fixtures start 20 minutes apart and last about 21, so one is always live beside the demo match. */
@@ -44,6 +65,9 @@ const CATCH_UP = 1500;
 export class Store {
   db: Db;
   constructor(db: Db) { this.db = db; }
+
+  /** Answers for `c-` ids: matches played for real, whose data comes from a score service. */
+  real?: { match(id: string): Promise<MatchInfo>; squads(id: string): Promise<TeamSquad[]> };
 
   /** The two playing XIs of each match, which never change once the match exists. */
   private sides = new Map<string, Sides>();
@@ -91,7 +115,7 @@ export class Store {
       const [{ value }] = await sql.query(`SELECT value FROM settings WHERE key = 'fixtures' FOR UPDATE`);
       const book = value as { made: number; lastStart: number };
       const changed: string[] = [];
-      const [{ n }] = await sql.query(`SELECT count(*)::int AS n FROM matches WHERE status = 'upcoming'`);
+      const [{ n }] = await sql.query(`SELECT count(*)::int AS n FROM matches WHERE status = 'upcoming' AND source = 'sim'`);
       for (let i = n; i < UPCOMING; i++) {
         // The very first fixture starts at once. After that, on the next free 20-minute mark.
         // If the list has run dry because nothing was running, begin with the one that should be live now.
@@ -104,27 +128,30 @@ export class Store {
       if (n < UPCOMING) await sql.query(`UPDATE settings SET value = $1 WHERE key = 'fixtures'`, [JSON.stringify(book)]);
 
       const due = await sql.query(
-        `SELECT id, home_team, away_team FROM matches WHERE status = 'upcoming' AND toss_winner IS NULL AND starts_at <= $1`, [new Date(now.getTime() + TOSS_BEFORE)]);
+        `SELECT id, home_team, away_team FROM matches WHERE status = 'upcoming' AND source = 'sim' AND toss_winner IS NULL AND starts_at <= $1`, [new Date(now.getTime() + TOSS_BEFORE)]);
       for (const m of due) {
         const toss = tossUp();
         await sql.query('UPDATE matches SET toss_winner = $2, toss_decision = $3, state = $4 WHERE id = $1',
           [m.id, toss.winner === 0 ? m.home_team : m.away_team, toss.decision, JSON.stringify(newGame(1, toss))]);
         changed.push(m.id);
       }
-      const started = await sql.query(`UPDATE matches SET status = 'live' WHERE status = 'upcoming' AND starts_at <= $1 RETURNING id`, [now]);
+      const started = await sql.query(`UPDATE matches SET status = 'live' WHERE status = 'upcoming' AND source = 'sim' AND starts_at <= $1 RETURNING id`, [now]);
       return [...new Set([...changed, ...started.map((m) => m.id)])];
     });
   }
 
+  /** Simulated matches only: these are the ones the simulator bowls. */
   async liveMatches(): Promise<{ id: string; loops: boolean }[]> {
-    return this.db.query(`SELECT id, loops FROM matches WHERE status = 'live'`);
+    return this.db.query(`SELECT id, loops FROM matches WHERE status = 'live' AND source = 'sim'`);
   }
 
   private async sidesOf(matchId: string): Promise<Sides> {
     let s = this.sides.get(matchId);
     if (!s) {
-      const [m] = await this.db.query('SELECT home_team, away_team FROM matches WHERE id = $1', [matchId]);
+      const [m] = await this.db.query('SELECT home_team, away_team, source FROM matches WHERE id = $1', [matchId]);
       if (!m) throw new HttpError(404, 'match_not_found', 'No match with that id.');
+      // Every way of bowling a ball asks for the sides first, so this is what keeps made-up balls out of real matches.
+      if (m.source !== 'sim') throw new HttpError(409, 'real_match', 'This is a real match. Only simulated matches can be bowled from here.');
       s = [eleven(TEAMS[m.home_team]), eleven(TEAMS[m.away_team])];
       this.sides.set(matchId, s);
     }
@@ -133,6 +160,7 @@ export class Store {
 
   /** Both full squads. Who is in the XI stays null until the toss. */
   async squads(matchId: string): Promise<TeamSquad[]> {
+    if (this.real && isRealId(matchId)) return this.real.squads(matchId);
     const rows = await this.db.query(
       `SELECT s.*, p.name, p.role, t.name AS team_name, m.toss_winner IS NOT NULL AS tossed
        FROM match_squads s JOIN players p ON p.team = s.team AND p.squad_no = s.squad_no JOIN teams t ON t.short = s.team JOIN matches m ON m.id = s.match_id
@@ -257,18 +285,7 @@ export class Store {
         state = step.state;
       }
       const last = balls[balls.length - 1];
-      await sql.query(
-        `INSERT INTO balls (match_id, seq, game, innings, over_no, ball_no, legal, batting_team, bowling_team, batter, non_striker, bowler,
-           bat_runs, extras, extra_type, wicket_kind, player_out, fielder, free_hit, shot, region, length,
-           score_runs, score_wickets, score_legal_balls, target, innings_end, game_end, result, commentary, commentary_source, bowled_at)
-         SELECT $1, * FROM jsonb_to_recordset($2::jsonb) AS x(seq int, game int, innings smallint, over_no smallint, ball_no smallint, legal boolean, batting_team text, bowling_team text,
-           batter text, non_striker text, bowler text, bat_runs smallint, extras smallint, extra_type text, wicket_kind text, player_out text, fielder text, free_hit boolean, shot text, region text, length text,
-           score_runs smallint, score_wickets smallint, score_legal_balls smallint, target smallint, innings_end boolean, game_end boolean, result text, commentary text, commentary_source text, bowled_at timestamptz)`,
-        [matchId, JSON.stringify(balls.map((b) => ({
-          seq: b.seq, game: b.game, innings: b.innings, over_no: b.over, ball_no: b.ball, legal: b.legal, batting_team: b.battingTeam, bowling_team: b.bowlingTeam, batter: b.batter, non_striker: b.nonStriker, bowler: b.bowler,
-          bat_runs: b.batRuns, extras: b.extras, extra_type: b.extraType, wicket_kind: b.wicket?.kind ?? null, player_out: b.wicket?.player ?? null, fielder: b.wicket?.fielder ?? null, free_hit: b.freeHit, shot: b.shot, region: b.region, length: b.length,
-          score_runs: b.score.runs, score_wickets: b.score.wickets, score_legal_balls: b.score.legalBalls, target: b.score.target, innings_end: b.inningsEnd, game_end: b.gameEnd, result: b.result, commentary: line(b), commentary_source: 'data', bowled_at: b.at,
-        })))]);
+      await insertBalls(sql, matchId, balls.map((b) => ({ ...b, commentary: line(b), commentarySource: 'data' as const })));
       await sql.query(
         `UPDATE matches SET state = $2, last_seq = $3, game_start_seq = $4, toss_winner = $5, toss_decision = $6, sim_lease_until = $7,
            status = CASE WHEN $8 THEN 'completed' ELSE status END, ended_at = CASE WHEN $8 THEN $9::timestamptz ELSE ended_at END WHERE id = $1`,
@@ -286,7 +303,7 @@ export class Store {
     await this.db.query(`DELETE FROM chat_messages WHERE match_id = 'demo' AND created_at < now() - interval '2 days'`);
     await this.db.query(`DELETE FROM rate_limits WHERE at < now() - interval '1 day'`);
     // Finished fixtures are kept for three days.
-    const old = `SELECT id FROM matches WHERE status = 'completed' AND ended_at < now() - interval '3 days'`;
+    const old = `SELECT id FROM matches WHERE status = 'completed' AND source = 'sim' AND ended_at < now() - interval '3 days'`;
     for (const table of ['predictions', 'chat_messages', 'innings_summaries', 'wicket_alerts', 'balls']) await this.db.query(`DELETE FROM ${table} WHERE match_id IN (${old})`);
     await this.db.query(`DELETE FROM matches WHERE id IN (${old})`);
   }
@@ -308,6 +325,7 @@ export class Store {
   }
 
   async match(id: string): Promise<MatchInfo> {
+    if (this.real && isRealId(id)) return this.real.match(id);
     const [m] = await this.matches(id);
     if (!m) throw new HttpError(404, 'match_not_found', 'No match with that id.');
     return m;
@@ -321,7 +339,7 @@ export class Store {
        JOIN match_squads hs ON hs.match_id = m.id AND hs.team = m.home_team AND hs.captain JOIN players hp ON hp.team = hs.team AND hp.squad_no = hs.squad_no
        JOIN match_squads aw ON aw.match_id = m.id AND aw.team = m.away_team AND aw.captain JOIN players ap ON ap.team = aw.team AND ap.squad_no = aw.squad_no
        LEFT JOIN teams w ON w.short = m.toss_winner
-       WHERE ${id ? 'm.id = $1' : `m.status <> 'completed' OR m.id IN (SELECT id FROM matches WHERE status = 'completed' ORDER BY ended_at DESC LIMIT ${RESULTS_SHOWN})`}
+       WHERE ${id ? 'm.id = $1' : `m.source = 'sim' AND (m.status <> 'completed' OR m.id IN (SELECT id FROM matches WHERE status = 'completed' AND source = 'sim' ORDER BY ended_at DESC LIMIT ${RESULTS_SHOWN}))`}
        ORDER BY m.loops DESC, array_position(ARRAY['live','upcoming','completed'], m.status), m.ended_at DESC NULLS LAST, m.starts_at`, id ? [id] : []);
     // The last ball of each innings of the current game holds that innings' score.
     const lasts = (await this.db.query(
@@ -391,8 +409,9 @@ export class Store {
   /** Locks the match row, so the "has this over started?" check and the insert are one step. */
   predict(matchId: string, userId: string, innings: 1 | 2, over: number, bucket: Bucket): Promise<Prediction> {
     return this.db.tx(async (sql) => {
-      const [m] = await sql.query('SELECT state, status FROM matches WHERE id = $1 FOR UPDATE', [matchId]);
+      const [m] = await sql.query('SELECT state, status, source FROM matches WHERE id = $1 FOR UPDATE', [matchId]);
       if (!m) throw new HttpError(404, 'match_not_found', 'No match with that id.');
+      if (m.source !== 'sim') throw new HttpError(409, 'predictions_closed', PREDICTIONS_CLOSED);
       if (m.status === 'completed') throw new HttpError(409, 'match_over', 'This match is over, so predictions are closed.');
       const state = m.state as SimState;
       if (!isOverOpen(state, { innings, over })) {

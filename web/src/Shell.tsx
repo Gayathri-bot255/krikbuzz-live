@@ -1,9 +1,9 @@
 import { BarChart3, Bell, Download, History as Past, List, ListChecks, MessageCircle, MoreHorizontal, Moon, Radio, Sparkles, Sun, Target, Trophy, User as Person, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Ball, User } from '../../shared/types.ts';
+import type { Ball, RealMatch, User } from '../../shared/types.ts';
 import { install } from './modals.tsx';
 import { Modal } from './parts.tsx';
-import { HOME, link, simulated, type Page, type Route } from './router.ts';
+import { HOME, hasPages, isRealMatch, link, type Page, type Route } from './router.ts';
 
 const NAV: [Page, string, LucideIcon][] = [['live', import.meta.env.VITE_DEMO ? 'Live' : 'Simulated', Radio], ['analytics', 'Analytics', BarChart3], ['players', 'Players', Users], ['history', 'History', Past], ['feed', 'Feed', List], ['predict', 'Predict', Target], ['chat', 'Chat', MessageCircle], ['ask', 'Ask', Sparkles], ['board', 'Board', Trophy]];
 /** These four always show their icon in the top bar; the rest only when open. */
@@ -30,12 +30,14 @@ export function Header({ route, user, connection, onLogin, onLogout, onBell, bel
   const { look, flip } = useLook();
   const [more, setMore] = useState(false);
   const demo = import.meta.env.VITE_DEMO;
-  // Real matches have one page only, so the menu leads back to the main match.
-  const base: Route = simulated(route) ? route : { match: 'demo', game: null, page: 'live' };
-  const scores = !demo && <a href={link(HOME)} aria-current={simulated(route) ? undefined : 'page'}><ListChecks aria-hidden />Scores</a>;
+  // Scorecard-only matches have one page, so the menu leads back to the main match.
+  const base: Route = hasPages(route) ? route : { match: 'demo', game: null, page: 'live' };
+  const scores = !demo && <a href={link(HOME)} aria-current={!hasPages(route) || (isRealMatch(route.match) && route.page === 'live') ? 'page' : undefined}><ListChecks aria-hidden />Scores</a>;
   const item = ([page, name, Icon]: (typeof NAV)[number], always?: boolean) => {
-    const on = route.page === page && simulated(route);
-    return <a key={page} href={link(base, { page })} aria-current={on ? 'page' : undefined}>{(always || on || ALWAYS.has(page)) && <Icon aria-hidden />}{name}</a>;
+    // "Simulated" always means the simulated match, also while a real one is open.
+    const other = page === 'live' && isRealMatch(route.match);
+    const on = route.page === page && hasPages(route) && !other;
+    return <a key={page} href={other ? '#demo' : link(base, { page })} aria-current={on ? 'page' : undefined}>{(always || on || ALWAYS.has(page)) && <Icon aria-hidden />}{name}</a>;
   };
   useEffect(() => setMore(false), [route]);
   return (
@@ -51,13 +53,15 @@ export function Header({ route, user, connection, onLogin, onLogout, onBell, bel
           {user ? <button className="soft" onClick={onLogout} title={user.name}>{demo ? 'Leave' : 'Log out'}</button> : <button className="primary" onClick={onLogin}><Person aria-hidden />{demo ? 'Join' : 'Log in'}</button>}
         </div>
       </div></header>
-      <nav className="dock" aria-label="Pages">{scores}{NAV.filter(([p]) => PHONE.includes(p)).map((n) => item(n, true))}<button aria-expanded={more} aria-current={simulated(route) && !PHONE.includes(route.page) ? 'page' : undefined} onClick={() => setMore(true)}><MoreHorizontal aria-hidden />More</button></nav>
+      <nav className="dock" aria-label="Pages">{scores}{NAV.filter(([p]) => PHONE.includes(p)).map((n) => item(n, true))}<button aria-expanded={more} aria-current={hasPages(route) && !PHONE.includes(route.page) ? 'page' : undefined} onClick={() => setMore(true)}><MoreHorizontal aria-hidden />More</button></nav>
       {more && <Modal title="More" onClose={() => setMore(false)}><div className="sheet">{NAV.filter(([p]) => !PHONE.includes(p)).map((n) => item(n, true))}</div></Modal>}
     </>
   );
 }
 
-export const Footer = ({ real, say }: { real: boolean; say: (t: string) => void }) => (
-  <footer className="foot"><p>{real ? 'Real scores come from CricketData.org. All other matches are simulated.' : 'Simulated T20 match.'} Players in simulated matches are invented and their portraits are drawn.{import.meta.env.VITE_DEMO && ' This is a browser demo: the matches run on this page, for you alone, with rule-based commentary instead of AI.'}</p>
+const sources = (list: RealMatch[]) => [...new Set(list.map((m) => m.source ?? 'CricketData.org'))].sort().join(' and ');
+
+export const Footer = ({ real, say }: { real: RealMatch[]; say: (t: string) => void }) => (
+  <footer className="foot"><p>{real.length ? `Real scores come from ${sources(real)}. All other matches are simulated.` : 'Simulated T20 match.'} Players in simulated matches are invented and their portraits are drawn.{import.meta.env.VITE_DEMO && ' This is a browser demo: the matches run on this page, for you alone, with rule-based commentary instead of AI.'}</p>
     <button className="more" onClick={() => void install(say)}><Download aria-hidden />Install app</button></footer>
 );

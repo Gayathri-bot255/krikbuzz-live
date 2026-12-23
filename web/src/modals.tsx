@@ -42,7 +42,7 @@ export function Matchups({ onClose }: { onClose: () => void }) {
   const last = balls.at(-1)!;
   const card = cards.at(-1)!;
   const batters = card.batting.map((b) => b.name);
-  const [who, setWho] = useState(last.wicket ? last.nonStriker : last.batter);
+  const [who, setWho] = useState((last.wicket && last.nonStriker) || last.batter);
   const rows = useMemo(() => {
     const by = new Map<string, { bowler: string; runs: number; balls: number; dots: number; boundaries: number; out: boolean }>();
     for (const b of balls) if (b.innings === last.innings && b.batter === who) {
@@ -59,7 +59,8 @@ export function Matchups({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Matchups" onClose={onClose}>
       <label className="pick"><Avatar name={who} colour={KIT[side(match, card.team)]} size={48} /><span className="sr">Batter</span><select value={who} onChange={(e) => setWho(e.target.value)}>{batters.map((n) => <option key={n}>{n}</option>)}</select></label>
-      {rows.length === 0 ? <p className="hint">{who} has not faced a ball yet.</p> : (
+      {match.real && match.real.coverage.some((c) => c.innings === last.innings && c.stored < c.bowled) && <p className="hint">Counts only the balls stored for this match.</p>}
+      {rows.length === 0 ? <p className="hint">{match.real ? `No stored ball was faced by ${who}.` : `${who} has not faced a ball yet.`}</p> : (
         <div className="scroll"><table className="data"><thead><tr><th scope="col">Against</th><th scope="col">Runs</th><th scope="col">Balls</th><th scope="col">Dots</th><th scope="col">4s and 6s</th></tr></thead>
           <tbody>{rows.map((r) => <tr key={r.bowler}><th scope="row">{r.bowler}{r.out && <em className="red">got him out</em>}</th><td className="r">{r.runs}</td><td>{r.balls}</td><td>{r.dots}</td><td>{r.boundaries}</td></tr>)}</tbody></table></div>
       )}

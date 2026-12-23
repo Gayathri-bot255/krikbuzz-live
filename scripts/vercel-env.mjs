@@ -8,7 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'dotenv';
 
-const NAMES = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'TEST_FAN_EMAIL', 'TEST_FAN_PASSWORD', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'CRICKET_API_KEY'];
+const NAMES = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'TEST_FAN_EMAIL', 'TEST_FAN_PASSWORD', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'CRICKET_API_KEY',
+  'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'CRICKET_API_BASE_URL', 'CRICKET_LOCATION', 'CRICKET_TIMEZONE', 'CRICBUZZ_DAILY_BUDGET', 'CRICBUZZ_MONTHLY_BUDGET', 'CRICBUZZ_FASTEST_POLL_MS', 'CRICBUZZ_REQUEST_GAP_MS'];
 const env = parse(readFileSync('.env'));
 const values = { JWT_SECRET: randomBytes(32).toString('hex'), ...Object.fromEntries(NAMES.filter((n) => env[n]).map((n) => [n, env[n]])) };
 let failed = false;

@@ -10,7 +10,8 @@ import { Preferences } from './modals.tsx';
 import { AnalyticsPage, AskPage, BoardPage, ChatPage, FeedPage, HistoryPage, LivePage, PlayersPage, PredictPage, ScorecardPage } from './pages.tsx';
 import { Ribbon } from './parts.tsx';
 import { RealPage } from './RealPage.tsx';
-import { link, simulated, useRoute, type Page } from './router.ts';
+import { RealAdmin, RealNote } from './RealNote.tsx';
+import { link, hasPages, useRoute, type Page } from './router.ts';
 import { Footer, Header } from './Shell.tsx';
 import { useMatch } from './useMatch.ts';
 
@@ -40,7 +41,7 @@ function AdminControls({ matchId, say }: { matchId: string; say: (t: string) => 
 export function App() {
   const route = useRoute();
   const isReal = route.match.startsWith('r-');
-  const isSim = simulated(route);
+  const isSim = hasPages(route);
   const { state, retry } = useMatch(isSim ? route.match : null);
   const [matches] = usePolled<MatchInfo[]>('/matches', 8000, (r) => r.matches);
   const [real, realFailed] = usePolled<RealList>('/real', 60_000, (r) => r);
@@ -68,7 +69,9 @@ export function App() {
 
   const past = !!oldKey && old?.key === oldKey ? old.data : undefined;
   const balls = oldKey ? past?.balls ?? [] : state.balls;
-  const cards = useMemo(() => scorecard(balls), [balls]);
+  // A real match brings its own scorecard, because not all of its balls may be stored.
+  const realCards = oldKey ? undefined : state.match?.real?.cards;
+  const cards = useMemo(() => realCards ?? scorecard(balls), [realCards, balls]);
   const last = balls.at(-1);
   const match = useMemo(() => {
     const m = state.match;
@@ -126,11 +129,13 @@ export function App() {
           {connection === 'offline' && <p className="notice" role="status">You are offline. This is the scorecard{state.savedAt ? ` saved at ${clock(state.savedAt)}` : ' as of your last ball'}. Missed balls load when you reconnect.</p>}
           {past && <p className="notice">You are looking at an earlier match. <a href={link(route, { game: null })}>Go to the live one</a></p>}
           {route.page !== 'live' && <Ribbon />}
-          {user?.role === 'admin' && match!.status === 'live' && <AdminControls matchId={match!.id} say={say} />}
+          {match!.real && <RealNote />}
+          {user?.role === 'admin' && match!.real && <RealAdmin />}
+          {user?.role === 'admin' && !match!.real && match!.status === 'live' && <AdminControls matchId={match!.id} say={say} />}
           <div className="page" key={`${route.match}.${route.game}.${route.page}`}><View /></div>
           {prefs && <Preferences onClose={() => setPrefs(false)} />}
         </Ctx.Provider>}
-        <Footer real={!!real?.matches.length} say={say} />
+        <Footer real={real?.matches ?? []} say={say} />
       </main>
       <p className="sr" aria-live="polite">{announced.current}</p>
       <div className={`toast${toast ? ' show' : ''}`} role="status">{toast}</div>

@@ -5,7 +5,7 @@ import { winChance } from '../../shared/analytics.ts';
 import { ballMark } from '../../shared/cricket.ts';
 import type { Ball } from '../../shared/types.ts';
 import { Crest } from './art/crests.tsx';
-import { matchName, side, useApp } from './ctx.ts';
+import { matchName, oversOf, side, useApp } from './ctx.ts';
 import { link } from './router.ts';
 
 export function Card({ icon: Icon, title, action, children, className = '', flush }: { icon?: LucideIcon | typeof BatIcon; title?: string; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
@@ -38,7 +38,7 @@ export function BallDisc({ ball }: { ball: Ball }) {
 }
 
 export function describe(b: Ball) {
-  if (b.wicket) return `Wicket, ${b.wicket.player} ${b.wicket.kind}`;
+  if (b.wicket) return `Wicket, ${b.wicket.player}${b.wicket.kind === 'out' ? '' : ` ${b.wicket.kind}`}`;
   if (b.extraType === 'wide') return b.runs > 1 ? `${b.runs} wides` : 'Wide';
   if (b.extraType === 'noball') return b.batRuns ? `No-ball, plus ${b.batRuns}` : 'No-ball';
   if (b.extraType === 'bye') return `${b.runs} bye${b.runs > 1 ? 's' : ''}`;
@@ -59,7 +59,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 
 export function WinCard() {
   const { match, last, past, say } = useApp();
-  if (!last || past || match.status !== 'live') return null;
+  // The model was fitted to the simulated matches, so it would be a guess for a real one.
+  if (!last || past || match.status !== 'live' || match.real) return null;
   const batting = Math.round(winChance(last) * 100);
   const share = (team: string) => (team === last.battingTeam ? batting : 100 - batting);
   const [a, b] = match.teams;
@@ -75,7 +76,7 @@ export function WinCard() {
 export function Ribbon() {
   const { match, cards, last, route, past } = useApp();
   const card = cards.at(-1);
-  const line = !last ? '' : last.gameEnd ? last.result! : card?.target ? `${last.battingTeam.split(' ')[0]} need ${Math.max(card.target - card.runs, 0)} off ${120 - card.legalBalls}` : `Run rate ${card?.runRate.toFixed(2)}`;
+  const line = match.real ? match.real.status : !last ? '' : last.gameEnd ? last.result! : card?.target ? `${last.battingTeam.split(' ')[0]} need ${Math.max(card.target - card.runs, 0)} off ${oversOf(match) * 6 - card.legalBalls}` : `Run rate ${card?.runRate.toFixed(2)}`;
   return (
     <a className="ribbon" href={link(route, { page: 'live' })} aria-label={`Back to the ${past ? '' : 'live '}match`}>
       <span className={`chip ${past ? 'done' : match.status}`}>{past || match.status === 'completed' ? 'Result' : match.status === 'live' ? 'Live' : 'Upcoming'}</span>

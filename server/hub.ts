@@ -96,6 +96,9 @@ export class Hub {
     return n;
   }
 
+  /** Matches with a fan connected to this instance. */
+  watched() { return [...this.rooms].filter(([, r]) => r.clients.size > 0).map(([id]) => id); }
+
   private tellActive() { this.onDemand?.active([...this.rooms.values()].some((r) => r.clients.size > 0)); }
 
   private room(matchId: string): Room {
