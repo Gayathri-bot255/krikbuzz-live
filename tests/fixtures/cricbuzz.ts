@@ -87,6 +87,10 @@ export class FakeService {
   now = 60;
   state = 'In Progress';
   mode: 'ok' | 'down' | 'limit' | 'empty' | 'refused' = 'ok';
+  /** Refuse only the next request, as when two come too close together. */
+  hurry = false;
+  /** Pages of interviews on top of the newest ball, as after a real match. */
+  talk = 0;
   remaining: number | null = null;
   /** Kinds of request received, such as "comm", "comm:older", "scard". */
   calls: string[] = [];
@@ -113,6 +117,7 @@ export class FakeService {
     this.requests.push({ url: req.url!, headers: req.headers, at: Date.now() });
     if (this.remaining !== null) { this.remaining = Math.max(this.remaining - 1, 0); res.setHeader('x-ratelimit-requests-limit', 200); res.setHeader('x-ratelimit-requests-remaining', this.remaining); res.setHeader('x-ratelimit-requests-reset', 3600); }
     if (this.mode === 'down') { res.statusCode = 502; return void res.end('bad gateway'); }
+    if (this.hurry) { this.hurry = false; res.statusCode = 429; return void res.end('{}'); }
     if (this.mode === 'limit') { res.statusCode = 429; return void res.end('{"message":"Too many requests"}'); }
     if (this.mode === 'refused') { res.statusCode = 403; return void res.end('{"message":"You are not subscribed to this API."}'); }
     if (this.mode === 'empty') { res.statusCode = 204; return void res.end(); }
@@ -121,14 +126,17 @@ export class FakeService {
     if (kind === 'recent') return send(this.wrap([this.match(901, 'Complete', this.balls[0].time - 86_400_000), this.match(902, 'Complete')]));
     if (kind === 'upcoming') return send(this.wrap([this.match(903, 'Preview', Date.now() + 5 * 3_600_000)]));
     const last = this.bowled.at(-1)!;
+    const chat = (page: number) => Array.from({ length: 10 }, (_, i) => (i % 3 ? { commentary: { commtxt: `B0$ [On the pitch] It was good, ${page}`, timestamp: last.time + (this.talk - page) * 1_000_000 + 900_000 - i * 1000, overnum: 0, inningsid: last.innings, eventtype: 'NONE', ballnbr: 0 } } : {}));
     if (kind === 'comm:older') {
+      const page = this.talk - Math.floor((Number(url.searchParams.get('tms')) - last.time) / 1_000_000) + 1;
+      if (Number(url.searchParams.get('tms')) > last.time && page < this.talk) return send({ inningsid: 0, comwrapper: chat(page), matchheaders: {} });
       const [iid, tms] = [Number(url.searchParams.get('iid')), Number(url.searchParams.get('tms'))];
       return send({ inningsid: 0, comwrapper: this.items(this.bowled.filter((b) => b.innings === iid && b.time < tms).slice(-20)), matchheaders: {} });
     }
     const line = (name: string) => { const l = this.bowled.filter((b) => b.batter === name && b.innings === last.innings); return { name, balls: l.length, runs: l.reduce((n, b) => n + b.runs, 0), fours: l.filter((b) => /FOUR/.test(b.event)).length, sixes: l.filter((b) => /SIX/.test(b.event)).length, strkrate: '100.00' }; };
     const innings = ([1, 2] as const).flatMap((i) => { const b = this.bowled.filter((x) => x.innings === i).at(-1); return b ? [{ inningsid: i, batteamshortname: TEAM[i - 1].short, runs: b.total, wickets: b.wickets, overs: oversOf(legalOf(b)) }] : []; });
     if (kind === 'comm') return send({
-      inningsid: last.innings, comwrapper: this.items(this.bowled.slice(-10)),
+      inningsid: last.innings, comwrapper: this.talk ? chat(0) : this.items(this.bowled.slice(-10)),
       miniscore: { batsmanstriker: line(last.batter), batsmannonstriker: {}, bowlerstriker: { name: last.bowler, overs: '1.2', maidens: 0, wickets: 0, runs: 8, economy: '6.00' }, inningsscores: { inningsscore: innings }, partnership: '13(7)', target: innings[1] ? innings[0].runs + 1 : 0, ballsrem: 0 },
       matchheaders: { state: this.state, status: this.state === 'Complete' ? 'North Lions won by 5 runs' : 'North Lions opt to bat', matchstarttimestamp: this.balls[0].time, tossresults: { tosswinnerid: 1, tosswinnername: 'North Lions', decision: 'Batting' } },
     });

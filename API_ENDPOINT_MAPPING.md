@@ -10,14 +10,14 @@ Field names below were read from real answers unless marked *not seen*.
 |---|---|---|---|---|---|---|---|
 | Live matches | `/matches/v1/live` | none | `typeMatches[].seriesMatches[].seriesAdWrapper.matches[]`: `matchInfo`, `matchScore` | When someone opens the scores: every 6 h if a match is on, else daily | until replaced | 1 | ESSENTIAL |
 | Upcoming matches | `/matches/v1/upcoming` | none | same, *not seen*, assumed to match `live` | daily, on a visit | until replaced | 1 | ESSENTIAL |
-| Results, History | `/matches/v1/recent` | none | same, *not seen*, assumed to match `live` | daily, on a visit | until replaced | 1 | ESSENTIAL |
+| Results, History | `/matches/v1/recent` | none | same | daily, on a visit | until replaced | 1 | ESSENTIAL |
 | Score, feed, analytics, replay, chat facts, Ask | `/mcenter/v1/{id}/comm` | none | `comwrapper[].commentary`, `miniscore`, `matchheaders` | 5 to 30 min while watched | balls: for good | 1 a check | ESSENTIAL |
 | Balls missed between checks | `/mcenter/v1/{id}/comm` | `iid` innings, `tms` time in ms | same, without `miniscore` | only to close a gap, up to 3 pages | for good | 0 to 3 a check | REQUIRED WHEN NEEDED |
 | Scorecard, fall of wickets, top scorers | `/mcenter/v1/{id}/scard` | none | `scorecard[]`: `batsman`, `bowler`, `extras`, `fow`, `partnership` | on opening, then rarely; the live score keeps it current in between | in Postgres | 1 | ESSENTIAL |
 | Squads, captains, keepers, roles | `/mcenter/v1/{id}/teams` | none | `team1/team2.players[].player[]` | once, and again if elevens were not out | 3 days | 1 | ESSENTIAL |
 | Scorecard of The Hundred | `/mcenter/v1/{id}/hscard` | none | *not seen*, read like `scard` | on opening | in Postgres | 1 | REQUIRED WHEN NEEDED |
 
-All of these are finished and tested against saved answers. `live`, `comm`, `scard` and `teams` were also read once for real.
+All of these are finished and tested against saved answers. `live`, `recent`, `comm`, `scard` and `teams` were also read for real.
 
 ## Not used, because the app already works it out
 

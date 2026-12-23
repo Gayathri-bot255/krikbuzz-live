@@ -13,6 +13,7 @@ import { config } from '../config.ts';
 const SHARE = { live: 1, open: 0.75, list: 0.5 } as const;
 export type Priority = keyof typeof SHARE;
 
+const TIMEOUT = 8000;
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** The plan's month starts on the day it was taken out, so any 31 days in a row are kept inside the monthly budget. */
@@ -22,7 +23,7 @@ const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 interface Book {
   /** Requests sent, by UTC day. */
   days: Record<string, number>;
-  /** When the next request may leave. */
+  /** When the next request may leave. While one is under way this is the latest it can end; its answer brings it forward. */
   nextAt: number;
   pausedUntil: number;
   reason: string | null;
@@ -112,9 +113,21 @@ export class CricbuzzClient {
     };
   }
 
-  /** Counts a request before it is sent, and says how long to wait for its turn. */
+  /**
+   * Waits for a turn, then counts the request before it is sent. Requests go one at a time across all instances:
+   * spacing only the sending is not enough, because a slow one and a quick one can reach the service together.
+   */
   private async reserve(priority: Priority) {
-    const wait = await this.book((b): number | NotAllowed => {
+    for (;;) {
+      const wait = await this.turn(priority);
+      if (wait instanceof NotAllowed) throw wait;
+      if (wait <= 0) return;
+      await new Promise((r) => setTimeout(r, Math.min(wait, 250)));
+    }
+  }
+
+  private turn(priority: Priority) {
+    return this.book((b): number | NotAllowed => {
       const now = Date.now();
       if (b.pausedUntil > now) return new NotAllowed(b.reason ?? 'The score service is resting.', b.pausedUntil);
       if (this.left(b, now, priority) < 1) {
@@ -123,16 +136,14 @@ export class CricbuzzClient {
         const until = planOut ? b.resetAt! : (Math.floor(now / DAY) + 1) * DAY;
         return new NotAllowed(planOut || month >= this.set.monthlyBudget ? "This month's score requests are used up." : "Today's score requests are used up.", until);
       }
+      if (b.nextAt > now) return b.nextAt - now;
       const from = day(now - (WINDOW - 1) * DAY);
       b.days = Object.fromEntries(Object.entries(b.days).filter(([d]) => d >= from));
       b.days[day(now)] = (b.days[day(now)] ?? 0) + 1;
       if (b.remaining !== null) b.remaining = Math.max(b.remaining - 1, 0);
-      const at = Math.max(now, b.nextAt);
-      b.nextAt = at + this.set.gapMs;
-      return at - now;
+      b.nextAt = now + TIMEOUT + this.set.gapMs;
+      return 0;
     });
-    if (wait instanceof NotAllowed) throw wait;
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   }
 
   private rest(ms: number, reason: string) {
@@ -147,17 +158,21 @@ export class CricbuzzClient {
     for (let attempt = 0; ; attempt++) {
       await this.reserve(priority);
       let problem: string;
+      let answered = false;
       try {
         const res = await fetch(url, {
           headers: { 'x-rapidapi-key': this.set.key!, 'x-rapidapi-host': this.set.host, 'CB-Loc': this.set.location, 'CB-TZ': this.set.timezone },
           redirect: 'error', // a redirect would carry the key to another address
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(TIMEOUT),
         });
         await this.note(res);
+        answered = true;
         if (res.status === 204) return null;
         if (res.status === 429) {
-          const { failures } = await this.read();
+          const { failures, remaining } = await this.read();
           const after = Number(res.headers.get('retry-after')) * 1000;
+          // Too close together rather than used up: the free plan's one a second is measured strictly. Try once more.
+          if (attempt === 0 && remaining !== 0 && after <= 5000) { await new Promise((r) => setTimeout(r, Math.max(after, this.backoffMs * 3))); continue; }
           const wait = after > 0 ? after : Math.min(MINUTE * 2 ** Math.min(failures, 8), 6 * 60 * MINUTE);
           await this.rest(wait, 'The score service asked for fewer requests.');
           throw new NotAllowed('The score service asked for fewer requests.', Date.now() + wait);
@@ -176,6 +191,7 @@ export class CricbuzzClient {
         problem = `the service answered ${res.status}`;
       } catch (e: any) {
         if (e instanceof NotAllowed || e.final) throw e;
+        if (!answered) await this.book((b) => { b.nextAt = Date.now() + this.set.gapMs; });
         problem = e.name === 'TimeoutError' ? 'no answer in 8 seconds' : e instanceof SyntaxError ? 'an answer that is not JSON' : 'no connection';
       }
       // One retry only: every attempt is paid for out of the same small allowance.
@@ -192,6 +208,7 @@ export class CricbuzzClient {
     const n = (h: string) => { const v = res.headers.get(h); return v !== null && Number.isFinite(Number(v)) ? Number(v) : null; };
     const [limit, remaining, reset] = [n('x-ratelimit-requests-limit'), n('x-ratelimit-requests-remaining'), n('x-ratelimit-requests-reset')];
     await this.book((b) => {
+      b.nextAt = Date.now() + this.set.gapMs;
       if (res.ok) { b.failures = 0; b.pausedUntil = 0; b.reason = null; }
       if (limit !== null) b.limit = limit;
       if (remaining !== null) { b.remaining = remaining; b.resetAt = reset !== null ? Date.now() + reset * 1000 : b.resetAt; }

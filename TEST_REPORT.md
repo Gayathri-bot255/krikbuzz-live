@@ -5,7 +5,9 @@ Run on one Windows computer against the code on branch `cricbuzz-rapidapi`. "Sta
 | Check | Result |
 |---|---|
 | Type check, production build | Passed |
-| Automated tests | 194 of 194 passed: 33 for the Cricbuzz source, 11 for settings and logins |
+| Automated tests | 200 of 200 passed. In one earlier run a chat timing test failed while the computer was busy; it passed 3 of 3 alone and in every full run since |
+| Real key, finished T20 (Sri Lanka v India) | Opened through the app with 5 requests: score, toss, squads, scorecard, last 15 balls. Totals add up to the final 169/5 |
+| Faults that real data showed, now fixed | Requests 1.1 s apart were refused; no balls were found when the newest page was all interviews; the provider's text of a wicket got into our line |
 | Postgres 17 in Docker | Contract tests 20 of 20. Upgrading a database without the new columns worked: old password refused, new one accepted |
 | Real Redis Cloud, two instances | 50 of 50 messages arrived, slowest 98 ms |
 | `npm audit`, packages used in production | 0 known problems |
@@ -25,9 +27,8 @@ Budgets by day and by 31 days, also with many requests at once; 204, 403, 429, 5
 
 ## Not verified
 
-- **The finished code with a real key.** `RAPIDAPI_KEY` was not set. Seven requests were made by hand in the RapidAPI playground to learn the answers' shape.
 - **A real match while it is being played**, and so the real delay and the real number of requests per match. The figures in RAPIDAPI_INTEGRATION.md are calculated.
-- `recent`, `upcoming` and The Hundred's answers, and some wording: byes, no-balls with runs, run-outs.
+- `upcoming` and The Hundred's answers, and some wording: byes, no-balls with runs, run-outs.
 - The new version on Vercel. It is not deployed.
 - AI commentary on real matches with a real AI provider. It was tested with stand-in replies.
 - Wicket alerts, voice questions and read aloud on real phones.

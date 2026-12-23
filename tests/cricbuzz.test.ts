@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -94,6 +95,12 @@ describe('reading real answers', () => {
     expect(w('out Run Out!! Non Striker run out (F One/K P) 10(9)')).toEqual(['run out', 'Non Striker', 'F One']);
     expect(w('out')).toEqual(['out', 'Bat', null]);
   });
+  it('takes a wicket from the scorebook line, never from the story told around it', () => {
+    const item = (story: string, book: string) => ({ commtxt: `Asha Fast to Bela Bat, B0$ Caught by Chitra Deep!! ${story} B1$`, timestamp: 5, inningsid: 1, ballnbr: 9, eventtype: 'WICKET', commentaryformats: [{ type: 'bold', value: [{ id: 'B0$', value: 'out' }, { id: 'B1$', value: book }] }] });
+    const want = { kind: 'caught', player: 'Bela Bat', fielder: 'Chitra Deep' };
+    expect(readDelivery(item('And gone. She tried to clear the rope, but found the fielder.', 'Bela Bat c Chitra Deep b Asha Fast 21(22) [4s-1]'))!.wicket).toEqual(want);
+    expect(readDelivery(item('And gone. She tried to clear the rope, and 20 (12) are needed.', ''))!.wicket).toEqual(want);
+  });
   it('reads overs and match states', () => {
     expect([legalBalls(49.4), legalBalls('4.3'), legalBalls(29.6), legalBalls('30'), legalBalls(undefined)]).toEqual([298, 27, 180, 180, 0]);
     expect([readState('Complete', true, null), readState('In Progress', true, null), readState('Innings Break', true, null), readState('Preview', false, null), readState('', true, null), readState('Abandon', false, null)]).toEqual(['completed', 'live', 'live', 'upcoming', 'live', 'completed']);
@@ -147,8 +154,13 @@ describe('the allowance', () => {
       await expect(client().get('/x', 'live')).rejects.toThrow(NotAllowed);
       service.mode = 'ok';
       await expect(client().get('/matches/v1/live', 'live')).rejects.toThrow(NotAllowed);
-      expect(service.calls).toHaveLength(1);
+      expect(service.calls).toHaveLength(mode === 'limit' ? 2 : 1); // "too fast" is tried once more, a refused key is not
     }
+  });
+  it('gets through when one request came too soon', async () => {
+    service.hurry = true;
+    expect(await client().get('/matches/v1/live', 'live')).toBeTruthy();
+    expect(await client().allowance('live')).toBeGreaterThan(0);
   });
   it('tries a replaced key at once, and keeps the count', async () => {
     service.mode = 'refused';
@@ -172,6 +184,16 @@ describe('the allowance', () => {
     await Promise.all([client({ gapMs: 120 }), client({ gapMs: 120 }), client({ gapMs: 120 })].map((c) => c.get('/matches/v1/live', 'live')));
     const at = service.requests.map((r) => r.at).sort((a, b) => a - b);
     expect(at[2] - at[0]).toBeGreaterThanOrEqual(200);
+  });
+  it('counts the space from the answer, so a slow request and a quick one never arrive together', async () => {
+    const seen: [number, number][] = [];
+    const slow = createServer((_q, r) => { const at = Date.now(); setTimeout(() => { seen.push([at, Date.now()]); r.end('{}'); }, seen.length ? 5 : 300); });
+    await new Promise<void>((r) => slow.listen(0, r));
+    const url = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+    await Promise.all([1, 2, 3].map(() => client({ url, gapMs: 100 }).get('/x', 'live')));
+    slow.close();
+    expect(seen).toHaveLength(3);
+    for (let i = 1; i < 3; i++) expect(seen[i][0] - seen[i - 1][1]).toBeGreaterThanOrEqual(90);
   });
 });
 
@@ -328,6 +350,21 @@ describe('a real match on the site', () => {
     await app.feed.touch('c-900'); await get('/api/matches/c-900');
     expect(service.calls).toHaveLength(0);
     expect((await get('/api/real')).body.matches.find((m: any) => m.id === 'c-900').state).toBe('completed');
+  });
+  it('finds the balls behind pages of interviews after a match', async () => {
+    service.now = service.balls.length; service.state = 'Complete'; service.talk = 2;
+    await get('/api/real');
+    const m = (await get('/api/matches/c-900')).body.match as MatchInfo;
+    expect(m.status).toBe('completed');
+    expect((await balls()).at(-1)!.score.runs).toBe(service.balls.at(-1)!.total);
+    const r = await post('/api/matches/c-900/load-balls', {}, await login('admin'));
+    expect(r.body).toEqual({ balls: service.balls.length, complete: true });
+  });
+  it('does not page back through a break when every ball is stored', async () => {
+    await get('/api/real'); await get('/api/matches/c-900');
+    service.talk = 2; service.calls = [];
+    await look();
+    expect(service.calls.filter((c) => c === 'comm:older')).toEqual([]);
   });
   it('keeps the last score and says so when the service fails', async () => {
     await get('/api/real'); await get('/api/matches/c-900');

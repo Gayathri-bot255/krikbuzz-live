@@ -72,9 +72,14 @@ function fill(c: any): string {
   return str(c?.commtxt).replace(/[A-Z]\d+\$/g, (id) => words.get(id) ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** The scorebook line of a wicket, which the service lists apart from its story of the ball. */
+const bookLine = (c: any) => arr(c?.commentaryformats).flatMap((f) => arr(f?.value)).map((v) => str(v?.value)).find((v) => /\d+\s*\(\d+\)/.test(v)) ?? '';
+
 /** "Melie Kerr c Ritu Moni b Jannatul Ferdus 68(67) [4s-9]" */
 export function readDismissal(text: string, batter: string, bowler: string): NonNullable<Delivery['wicket']> {
-  const line = /(?:.*!!)?\s*(.+?)\s+\d+\s*\(\d+\)/.exec(text)?.[1] ?? '';
+  // Names only: anything as long as a sentence, or with its punctuation, is the service's story and not a scorebook line.
+  const found = /(?:.*!!)?\s*(.+?)\s+\d+\s*\(\d+\)/.exec(text)?.[1] ?? '';
+  const line = found.length <= 90 && !/[!?,]|\. [A-Z][a-z]+ [a-z]/.test(found) ? found : '';
   const by = (re: RegExp) => re.exec(line);
   const m = by(/^(.+?) run out ?\(?([^)/]*)/i);
   if (m) return { kind: 'run out', player: m[1], fielder: m[2].trim() || null };
@@ -90,6 +95,8 @@ export function readDismissal(text: string, batter: string, bowler: string): Non
   if (hit) return { kind: 'hit wicket', player: hit[1], fielder: null };
   const b = by(/^(.+?) b /);
   if (b) return { kind: 'bowled', player: b[1], fielder: null };
+  const taken = /\bcaught by ([^!.,]{2,40})!!/i.exec(text)?.[1];
+  if (taken) return { kind: 'caught', player: batter, fielder: taken.trim() };
   const said = /\b(run out|stumped|lbw|bowled|hit wicket)\b/i.exec(text)?.[1].toLowerCase() as WicketKind | undefined;
   return { kind: said ?? 'out', player: batter, fielder: null };
 }
@@ -109,7 +116,7 @@ export function readDelivery(c: any): Delivery | null {
 
   if (/\bWICKET\b/.test(event) || /^out\b/.test(lead)) {
     const done = /(\d+) runs? completed/i.exec(outcome);
-    return { ...base, batRuns: done ? Number(done[1]) : 0, wicket: readDismissal(outcome, base.batter, base.bowler) };
+    return { ...base, batRuns: done ? Number(done[1]) : 0, wicket: readDismissal(bookLine(c) || outcome, base.batter, base.bowler) };
   }
   if (/^\d* ?wides?\b/.test(lead)) return { ...base, extraType: 'wide', extras: Number(/^\d+/.exec(lead)?.[0] ?? 1), sure: runsIn(next) === null };
   if (/^no.?ball/.test(lead)) return { ...base, extraType: 'noball', extras: 1, batRuns: runsIn(next) ?? 0 };

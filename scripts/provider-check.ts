@@ -1,7 +1,7 @@
 /**
  * Checks the RapidAPI key and that real answers still have the shape this app reads:
  *   npm run test:provider
- * Uses 4 requests at most, counted in the same budget as the server's. Prints no key.
+ * Uses 6 requests at most, counted in the same budget as the server's. Prints no key.
  */
 import { config } from '../server/config.ts';
 import { CricbuzzClient } from '../server/cricbuzz/client.ts';
@@ -23,7 +23,10 @@ try {
     console.log(`Using ${m.name} (${m.state})`);
     const raw = await api.get(`${path}/comm`, 'live');
     const live = readLive(raw, m);
-    const { deliveries } = readPage(raw);
+    let page = readPage(raw);
+    // After a match the newest pages are interviews.
+    for (let i = 0; i < 2 && !page.deliveries.length && page.before !== null; i++) page = readPage(await api.get(`${path}/comm`, 'live', { iid: live.innings.at(-1)?.innings ?? 1, tms: page.before }));
+    const { deliveries } = page;
     check('Live score', live.innings.length > 0, live.innings.map((i) => `${i.team} ${i.runs}/${i.wickets}`).join(', '));
     check('Ball by ball', deliveries.length > 0, `${deliveries.length} balls, ${deliveries.filter((d) => !d.sure).length} with wording not known yet`);
     const cards = readCards(await api.get(`${path}/scard`, 'live'), m.teams);

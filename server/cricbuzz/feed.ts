@@ -15,7 +15,7 @@ import { insertBalls, isRealId, PREDICTIONS_CLOSED, rowToBall } from '../store.t
 import { oversText, runRate, type InningsCard } from '../../shared/cricket.ts';
 import type { Ball, MatchInfo, RealDetail, RealList, RealMatch, TeamSquad, Toss } from '../../shared/types.ts';
 import { NotAllowed, type CricbuzzClient, type Priority } from './client.ts';
-import { FOLLOWED, follows, freshen, inOrder, legalAfter, readCards, readList, readLive, readPage, readSquads, squadsFromCards, type Delivery, type Live } from './read.ts';
+import { FOLLOWED, follows, freshen, inOrder, legalAfter, readCards, readList, readLive, readPage, readSquads, squadsFromCards, type Delivery, type Live, type Page } from './read.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -252,9 +252,11 @@ export class RealFeed {
       const raw = await this.api.get(`${path}/comm`, priority);
       const live = raw ? readLive(raw, next.info) : null;
       next = { ...next, live: live ?? next.live, updatedAt: Date.now(), problem: null };
-      let found = raw ? readPage(raw).deliveries : [];
+      let page = raw ? readPage(raw) : { deliveries: [], before: null };
       const received = Date.now();
-      if (found.length) found = await this.close(id, path, found, readPage(raw).before, live, first);
+      if (!page.deliveries.length && live && !(await this.upToDate(id, live))) page = await this.pastTalk(path, page, live, priority).catch((e) => { this.log(e); return page; });
+      let found = page.deliveries;
+      if (found.length) found = await this.close(id, path, found, page.before, live, first);
       next = await this.extras(id, path, next, first);
       await this.store(id, found, next, received, first);
     } catch (e) {
@@ -263,6 +265,25 @@ export class RealFeed {
       await this.keep(id, { ...next, nextAt: Math.max(Date.now() + MINUTE, Math.min(until, Date.now() + HOUR)), problem: `${e instanceof NotAllowed ? e.message : 'The score service did not answer.'} ${next.updatedAt ? 'Showing the last score received.' : ''}`.trim() });
     }
     this.opts.onChange?.(id);
+  }
+
+  /** Whether the newest ball bowled is stored already. */
+  private async upToDate(id: string, live: Live) {
+    const now = live.innings.at(-1);
+    if (!now) return true;
+    const [last] = (await this.db.query('SELECT innings, score_legal_balls AS legal FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1', [id])) as any[];
+    return !!last && last.innings === now.innings && last.legal >= now.legalBalls;
+  }
+
+  /** After a match, and in breaks, the newest page can be all interviews and notes. Reads back to the last page with balls. */
+  private async pastTalk(path: string, page: Page, live: Live, priority: Priority): Promise<Page> {
+    const innings = live.innings.at(-1)?.innings;
+    for (let i = 0; i < FILL_PAGES && innings && !page.deliveries.length && page.before !== null; i++) {
+      const older = readPage(await this.api.get(`${path}/comm`, priority, { iid: innings, tms: page.before }));
+      if (older.before === null || older.before >= page.before) break;
+      page = older;
+    }
+    return page;
   }
 
   /** Fetches older pages until they meet the balls already stored, so nothing is missing in between. */
@@ -452,7 +473,9 @@ export class RealFeed {
       try { raw = await this.api.get(`${path}/comm`, 'list'); } catch (e) { throw new HttpError(503, 'score_service', (e as Error).message); }
       if (!raw) throw new HttpError(409, 'no_balls', 'The score service has no ball-by-ball for this match.');
       const live = readLive(raw, row.state.info);
-      let { deliveries: found, before } = readPage(raw);
+      let page = readPage(raw);
+      if (!page.deliveries.length) page = await this.pastTalk(path, page, live, 'list').catch((e) => { this.log(e); return page; });
+      let { deliveries: found, before } = page;
       const begun = () => found.length > 0 && found[0].innings === 1 && found[0].count === 1;
       try {
         while (!begun() && before !== null && found.length) {

@@ -36,7 +36,7 @@ The admin sees a "Bowl now" row under the scoreboard of a live match. These acco
 | Extra | Reactions, ball replay, batter v bowler matchups, dark and light themes | Done, tested |
 | Extra | Hindi commentary and answers | Commentary is rule-based and tested. Answers need an AI key; tested, and checked on the live site with real AI |
 | Extra | Listen to commentary | Built, still to be tested on real devices |
-| Extra | Real T20s and ODIs from Cricbuzz Cricket (RapidAPI): ball by ball, analytics, players, feed, replay, chat, Ask | Built and tested with saved and stand-in answers. Needs `RAPIDAPI_KEY`; not yet run against a live match. The free plan updates about every 15 to 20 minutes, so it is not real time. Predictions are closed on real matches |
+| Extra | Real T20s and ODIs from Cricbuzz Cricket (RapidAPI): ball by ball, analytics, players, feed, replay, chat, Ask | Tested with saved answers, and with the real key on a finished match. Not yet run against a match in progress. The free plan updates about every 15 to 20 minutes, so it is not real time. Predictions are closed on real matches |
 | Extra | Real live scores from CricketData.org | Done, tested, and checked with a real key on finished matches. Still to be checked during a match in progress. The site opens on these; the simulated match has its own menu item |
 
 ## Run it
@@ -123,7 +123,7 @@ npm test                                        # unit, AI guardrail and contrac
 npm run test:live -- https://your-app.example   # 50 clients against a running site
 npm run test:contract -- https://your-app.example  # every endpoint of the brief against a running site
 npm run check:env                               # every setting and connection; prints no values
-npm run test:provider                           # the RapidAPI key, with at most 4 requests
+npm run test:provider                           # the RapidAPI key, with at most 6 requests
 ```
 
 `test:contract` reads the reviewer logins from `.env`, signs up one throwaway fan, waits for a prediction to be scored, and sends one harmless chat message.

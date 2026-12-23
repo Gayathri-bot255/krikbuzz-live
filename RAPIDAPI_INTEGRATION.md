@@ -3,7 +3,7 @@
 ## Switch it on
 
 1. In `.env`, set `RAPIDAPI_KEY=` to the key shown on your RapidAPI app. Do not commit it or paste it in a chat.
-2. `npm run test:provider` checks it. It uses at most 4 requests.
+2. `npm run test:provider` checks it. It uses at most 6 requests.
 3. For the live site, run `npm run vercel:env`, then deploy.
 
 Without a key the source is off. CricketData.org scores and the simulated matches carry on as before.
@@ -17,7 +17,7 @@ Without a key the source is off. CricketData.org scores and the simulated matche
 | `CRICBUZZ_DAILY_BUDGET` | 30 | Requests per UTC day |
 | `CRICBUZZ_MONTHLY_BUDGET` | 190 | Requests in any 31 days |
 | `CRICBUZZ_FASTEST_POLL_MS` | 300000 | Never check a match more often than this |
-| `CRICBUZZ_REQUEST_GAP_MS` | 1100 | Wait between requests; the free plan allows 1 a second |
+| `CRICBUZZ_REQUEST_GAP_MS` | 2000 | Wait after one answer before the next request. They go one at a time; the free plan allows 1 a second, and refused requests 1.1 seconds apart |
 
 ## What the free plan can and cannot do
 
@@ -44,7 +44,7 @@ Usage is shown to an admin on any real match, at `GET /api/admin/provider`, and 
 - Lists may use half of a day's budget, opening a match three quarters, and a match in progress all of it.
 - A match is checked only while someone has it open. The wait is worked out from the time the match still needs and the requests left.
 - The reviewers' admin login is public, so "Load every ball" may use only half of a day's budget.
-- A timeout or 5xx is tried once more after a pause, and both tries count. After 429, 403 or repeated failures all requests rest. 204 means "nothing there" and is not an error.
+- A timeout or 5xx is tried once more after a pause, and both tries count. A 429 while requests are left is tried once more; after that, or after 403 or repeated failures, all requests rest. 204 means "nothing there" and is not an error.
 
 ## From the service to the fan
 
@@ -75,4 +75,4 @@ Not confirmed. The terms of this listing and of CricketData.org could not be fou
 
 ## Not yet known
 
-Four kinds of answer were read for real, using 7 requests: `live`, `comm`, `scard` and `teams`. Not seen: a match in progress over time, `recent` and `upcoming`, The Hundred, and the exact wording for byes, no-balls with runs and run-outs. If a ball's wording is not recognised, it is stored with a default (no runs, or one for byes) and the server logs `wording not known`. The match total and scorecard are not affected, because they come from the service, but that ball and the totals beside earlier balls could be wrong until the wording is added to `read.ts`. Run `npm run test:provider` during a live match to check.
+Checked with the real key on 23 December 2026: the key, `recent` (157 matches, all read), and one finished T20 opened through the whole app, with score, toss, squads, scorecard and its last 15 balls. Every running total added up to the final score. Not seen: a match in progress, `upcoming`, The Hundred, and the exact wording for byes, no-balls with runs and run-outs. If a ball's wording is not recognised, it is stored with a default (no runs, or one for byes) and the server logs `wording not known`. The match total and scorecard are not affected, because they come from the service, but that ball and the totals beside earlier balls could be wrong until the wording is added to `read.ts`. Run `npm run test:provider` during a live match to check.

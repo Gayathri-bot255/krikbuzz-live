@@ -76,8 +76,8 @@ export const config = {
     monthlyBudget: num('CRICBUZZ_MONTHLY_BUDGET', 190),
     /** A watched match is never asked about more often than this. */
     fastestMs: Math.max(num('CRICBUZZ_FASTEST_POLL_MS', 5 * 60_000), 3000),
-    /** The free plan allows one request a second. */
-    gapMs: Math.max(num('CRICBUZZ_REQUEST_GAP_MS', 1100), 0),
+    /** The free plan allows one request a second, and has refused requests 1.1 seconds apart. */
+    gapMs: Math.max(num('CRICBUZZ_REQUEST_GAP_MS', 2000), 0),
   },
   admin: { email: env.ADMIN_EMAIL || null, password: env.ADMIN_PASSWORD || null },
   /** The brief asks for at least one ball every 3 seconds; 2.5 s leaves headroom for a slow commit. */
