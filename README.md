@@ -153,5 +153,8 @@ How AI was used to build this project. Keep adding a line for each session.
 | 22 Dec 2026 | Claude (Anthropic) | Added several matches, toss, captains, squads and these submission sections |
 | 22 Dec 2026 | Claude (Anthropic) | Added real scores, analytics, player comparison, win probability, recap, listening and history |
 | 23 Dec 2026 | Claude (Anthropic) | Rebuilt the website to match our dark and lime design, with a page per feature, drawn crests and portraits, reactions, replay, earlier matches and Hindi |
+| 23 Dec 2026 | Claude Code (Anthropic) | Tested every page and the API, then fixed suggested questions that got no answer and the Log in button, with tests |
+| 23 Dec 2026 | Claude Code (Anthropic) | Adapted the server to run on Vercel with Neon Postgres: catch-up for missed balls, Postgres messaging between instances, rate limits in Postgres, tests, docs and the deployment |
+| 23 Dec 2026 | Claude Code (Anthropic) | Checked the live site with real AI and CricketData.org keys, then fixed discarded AI commentary, Hindi in Latin letters and the score allowance near midnight UTC |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.
