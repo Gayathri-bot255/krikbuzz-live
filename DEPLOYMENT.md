@@ -1,13 +1,13 @@
 # Deployment
 
-The live site runs on Vercel with free Neon Postgres and free Redis Cloud. First-time setup is in the README under "Deploy". **The Cricbuzz integration is not deployed yet.**
+The live site runs on Vercel with free Neon Postgres and free Redis Cloud. First-time setup is in the README under "Deploy". The Cricbuzz integration has been live since 23 December 2026.
 
 ## Replace the exposed secrets first
 
 1. Make new keys at Gemini, Groq, OpenRouter, CricketData.org and RapidAPI, put them in `.env`, and delete the old keys at each service. A key is only safe once the old one is deleted.
 2. In Redis Cloud, change the database password. Put the new address in `.env` and check that `REDIS_URL` in Vercel has it too.
 3. `npm run env:rotate` writes a new JWT secret and new admin and fan passwords to `.env`.
-4. `npm run check:env` must report nothing to replace. It prints no values. `npm run vercel:env` refuses to run while an exposed value is left.
+4. `npm run check:env` must report nothing to replace. It prints no values. `npm run vercel:env` refuses to run while an exposed value is left; `npm run vercel:env -- --only RAPIDAPI_KEY` sends one setting by itself.
 5. Put the new reviewer logins in the README, or give them only in the submission form. They are the only secrets meant to be shared.
 
 On the first start after the release the two accounts take the new passwords, and their sessions end. `vercel:env` also makes a new JWT secret for the live site, which logs everyone out.

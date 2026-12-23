@@ -12,7 +12,9 @@ Run on one Windows computer against the code on branch `cricbuzz-rapidapi`. "Sta
 | Real Redis Cloud, two instances | 50 of 50 messages arrived, slowest 98 ms |
 | `npm audit`, packages used in production | 0 known problems |
 | Settings check | Redis, Gemini, Groq, OpenRouter and CricketData.org answered, with the keys that are about to be replaced |
-| Live site (older version), 50 clients | 0 balls missed, at most 106 ms apart |
+| Live site, 50 clients | 0 balls missed, at most 53 ms apart |
+| Live site, contract of the brief | 25 of 25 passed |
+| Live site, real cricket | 157 results and 13 upcoming matches listed; one finished T20 opened; prediction and simulation refused with 409 |
 | Contract of the brief, local server | 25 of 25 passed. The first run gave 24: the check could not cope with a server that had just started. The check was corrected, not the scoring |
 | 50 clients on `demo`, local | 8 balls to each, 0 missing, at most 6.2 ms apart |
 | 50 clients on a stand-in real match | 16 balls to each, in order, no gaps or repeats, at most 260 ms apart, while the other checks ran |
@@ -28,7 +30,6 @@ Budgets by day and by 31 days, also with many requests at once; 204, 403, 429, 5
 ## Not verified
 
 - **A real match while it is being played**, and so the real delay and the real number of requests per match. The figures in RAPIDAPI_INTEGRATION.md are calculated.
-- `upcoming` and The Hundred's answers, and some wording: byes, no-balls with runs, run-outs.
-- The new version on Vercel. It is not deployed.
-- AI commentary on real matches with a real AI provider. It was tested with stand-in replies.
+- The Hundred's answers, and some wording: byes, no-balls with runs, run-outs.
+- AI commentary on a real match with a real AI provider. It was tested with stand-in replies; on the live demo match AI wrote 10 of 10 lines.
 - Wicket alerts, voice questions and read aloud on real phones.
