@@ -72,6 +72,13 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
   let line: Promise<pg.Client> | null = null;
   /** A small database allows about 100 connections, and an instance can sleep for minutes with one open. So it is kept only while someone watches here. */
   let watched = false;
+  /** Work using the connection now. Closing it earlier would cut that work off. */
+  let busy = 0;
+  const using = async <T>(work: () => Promise<T>) => {
+    busy++;
+    try { return await work(); } finally { busy--; restIfIdle(); }
+  };
+  const restIfIdle = () => { if (!watched && !busy) release(); };
   const release = () => { const l = line; line = null; if (l) keepAlive(l.then((c) => c.end()).catch(() => {})); };
   const connect = () => {
     if (line) return line;
@@ -95,7 +102,7 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
   /** A connection can die while the instance sleeps. The first send then fails, so try once more on a new one. */
   const send = async (payload: string, again = true): Promise<void> => {
     const mine = connect();
-    try { await (await mine).query('SELECT pg_notify($1, $2)', ['krikbuzz', payload]); if (!watched && line === mine) release(); }
+    try { await (await mine).query('SELECT pg_notify($1, $2)', ['krikbuzz', payload]); }
     catch (e) {
       if (line === mine) line = null;
       mine.then((c) => c.end()).catch(() => {});
@@ -107,7 +114,7 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
       let payload = JSON.stringify(e);
       // Only a full leaderboard gets this long. Other instances then show its top rows until their page next loads it.
       for (let rows = e.message.rows; Buffer.byteLength(payload) > MAX_NOTICE && rows?.length; payload = JSON.stringify({ ...e, message: { ...e.message, rows } })) rows = rows.slice(0, -5);
-      return send(payload);
+      return using(() => send(payload));
   };
   return {
     redis: null,
@@ -118,8 +125,8 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
       keepAlive(relay(e).catch((err) => console.error('[bus]', err.message)));
     },
     subscribe: (fn) => void handlers.push(fn),
-    listen: async () => { watched = true; await connect(); },
-    rest() { watched = false; release(); },
+    listen: async () => { watched = true; await using(connect); },
+    rest() { watched = false; restIfIdle(); },
     close: release,
   };
 }
