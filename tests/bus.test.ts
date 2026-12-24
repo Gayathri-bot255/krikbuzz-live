@@ -50,6 +50,17 @@ describe('Redis with Postgres behind it', () => {
     expect(redis.sent).toBe(before + 1); // the sender saw nothing wrong
     expect(atB).toEqual([1, 2, 3, 4, 5, 6]);
   });
+  it('sends fan counts through Redis only, unless Redis is down', async () => {
+    redis.deaf = ''; const before = pg.sent;
+    a.publish('demo', { type: '_fans', fans: 3 });
+    await new Promise((r) => setTimeout(r));
+    expect([atB.at(-1), pg.sent]).toEqual([{ type: '_fans', fans: 3 }, before]);
+    redis.up = false; a.publish('demo', { type: '_fans', fans: 4 });
+    await new Promise((r) => setTimeout(r));
+    expect([atB.at(-1), pg.sent]).toEqual([{ type: '_fans', fans: 4 }, before + 1]);
+    redis.up = true;
+    await new Promise((r) => setTimeout(r, 60));
+  });
   it('still works when it is Postgres that is down', async () => {
     redis.deaf = ''; pg.up = false;
     a.publish('demo', 7);

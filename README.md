@@ -180,5 +180,6 @@ How AI was used to build this project. Keep adding a line for each session.
 | 23 Dec 2026 | Claude Code (Anthropic) | Added real matches from Cricbuzz Cricket on RapidAPI to the existing pages, with request budgets, tests on saved answers, and the audit, endpoint, integration, deployment and test documents |
 | 23 Dec 2026 | Claude Code (Anthropic) | Checked settings and secrets: password changes now end sessions, older deployments cannot restore old logins, Redis is kept apart per site, passwords stay out of logs, with tests and a settings check |
 | 23 Dec 2026 | Claude Code (Anthropic) | Found that viewers could miss balls for a while when one instance lost its Redis connection; messages now go through Redis and Postgres together, with a test that fails on the old code |
+| 24 Dec 2026 | Claude Code (Anthropic) | Repeated 50-viewer tests used up the free database's connections and stopped a site for a few minutes; an instance now closes its extra connection when nobody is watching on it |
 
 AI inside the product: Gemini, Groq or OpenRouter write commentary and innings summaries, moderate chat, and choose which data lookup answers a question.

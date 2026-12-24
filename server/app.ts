@@ -63,7 +63,10 @@ export async function createApp(db: Db, opts: { simulate?: boolean; serverless?:
   const bus = pgBus && config.redisUrl ? createFallbackBus(createBus(), pgBus) : pgBus ?? createBus();
   const hub = new Hub(store, bus, !serverless ? undefined : {
     before: async () => { await Promise.all([advance(), bus.listen?.().catch((e) => console.error('[bus]', e.message))]); },
-    active: (yes) => { if (yes) void simulator.start(announce); else simulator.stop(); },
+    active: (yes) => {
+      if (yes) { void simulator.start(announce); void bus.listen?.().catch((e) => console.error('[bus]', e.message)); }
+      else { simulator.stop(); bus.rest?.(); }
+    },
   });
   const commentator = new Commentator(store, bus, (id) => hub.fans(id));
   /** Real matches. Everything after the balls are published runs behind the feed. */

@@ -21,6 +21,8 @@ export interface Bus {
   redis: Redis | null;
   /** Starts listening to other instances, where that is not always on. */
   listen?(): Promise<void>;
+  /** Nobody is watching on this instance any more: let go of what `listen` holds open. */
+  rest?(): void;
   close(): void;
 }
 
@@ -68,6 +70,9 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
   const handlers: Handler[] = [];
   const deliver = (e: Envelope) => handlers.forEach((h) => h(e));
   let line: Promise<pg.Client> | null = null;
+  /** A small database allows about 100 connections, and an instance can sleep for minutes with one open. So it is kept only while someone watches here. */
+  let watched = false;
+  const release = () => { const l = line; line = null; if (l) keepAlive(l.then((c) => c.end()).catch(() => {})); };
   const connect = () => {
     if (line) return line;
     const c = new pg.Client({ connectionString: url, ssl: config.databaseSsl ? { rejectUnauthorized: false } : undefined, keepAlive: true, connectionTimeoutMillis: 5000, query_timeout: 4000 });
@@ -90,7 +95,7 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
   /** A connection can die while the instance sleeps. The first send then fails, so try once more on a new one. */
   const send = async (payload: string, again = true): Promise<void> => {
     const mine = connect();
-    try { await (await mine).query('SELECT pg_notify($1, $2)', ['krikbuzz', payload]); }
+    try { await (await mine).query('SELECT pg_notify($1, $2)', ['krikbuzz', payload]); if (!watched && line === mine) release(); }
     catch (e) {
       if (line === mine) line = null;
       mine.then((c) => c.end()).catch(() => {});
@@ -113,8 +118,9 @@ export function createPgBus(url: string, origin: string = config.instanceId): Bu
       keepAlive(relay(e).catch((err) => console.error('[bus]', err.message)));
     },
     subscribe: (fn) => void handlers.push(fn),
-    listen: async () => { await connect(); },
-    close() { const l = line; line = null; l?.then((c) => c.end()).catch(() => {}); },
+    listen: async () => { watched = true; await connect(); },
+    rest() { watched = false; release(); },
+    close: release,
   };
 }
 
@@ -145,16 +151,21 @@ export function createFallbackBus(main: Bus, backup: Bus, origin: string = confi
   backup.subscribe(deliver);
   const relay = async (message: Envelope) => {
     const e = { ...message, id: `${origin}:${++sent}` };
-    const copy = backup.relay(e);
-    keepAlive(copy.catch((err) => console.error('[bus]', err.message)));
-    if (Date.now() < restUntil) return copy;
+    let copy: Promise<void> | undefined;
+    const viaBackup = () => {
+      if (!copy) { copy = backup.relay(e); keepAlive(copy.catch((err) => console.error('[bus]', err.message))); }
+      return copy;
+    };
+    // Every instance tells every other its number of fans every 5 seconds. A lost one is replaced by the next, so it is not worth sending twice.
+    if (e.message?.type !== '_fans') void viaBackup().catch(() => {});
+    if (Date.now() < restUntil) return viaBackup();
     let timer: NodeJS.Timeout | undefined;
     const slow = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('too slow')), SLOW_MS); });
     try { await Promise.race([main.relay(e), slow]); }
     catch (err) {
       if (Date.now() >= restUntil) console.error('[bus] Redis failed, using Postgres:', (err as Error).message);
       restUntil = Date.now() + restMs;
-      await copy;
+      await viaBackup();
     } finally { clearTimeout(timer); }
   };
   return {
@@ -167,6 +178,7 @@ export function createFallbackBus(main: Bus, backup: Bus, origin: string = confi
     },
     subscribe: (fn) => void handlers.push(fn),
     listen: async () => { await Promise.all([main.listen?.(), backup.listen?.()]); },
+    rest() { main.rest?.(); backup.rest?.(); },
     close() { main.close(); backup.close(); },
   };
 }
